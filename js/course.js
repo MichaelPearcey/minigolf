@@ -1,4 +1,5 @@
-import {HOLE_COUNT, surfaceAt} from './layouts.js?v=3';
+import {HOLE_COUNT, surfaceAt} from './layouts.js?v=4';
+import {moverPose,tubeContact,poolContact,POOL_DEPTH} from './hazards.js?v=4';
 
 export const RADIUS = 0.15;
 export const CUP_RADIUS = 0.36;
@@ -21,7 +22,7 @@ function teeBall(h, player, count) {
 }
 
 export function newRound(count, seed, course) {
-  return {count,seed,hole:0,serial:0,phase:'play',
+  return {count,seed,hole:0,time:0,serial:0,phase:'play',
     balls:Array.from({length:count},(_,i)=>teeBall(course[0],i,count)),
     scores:Array.from({length:count},()=>Array(HOLE_COUNT).fill(null))};
 }
@@ -29,6 +30,7 @@ export function newRound(count, seed, course) {
 export function nextHole(s, course) {
   if (s.phase !== 'score' || s.hole >= HOLE_COUNT-1) return false;
   s.hole++;
+  s.time=0;
   s.balls = s.balls.map((_,i)=>teeBall(course[s.hole],i,s.count));
   s.phase = 'play';
   s.serial++;
@@ -42,7 +44,9 @@ export function strike(s, player, shot, h) {
   const face = clamp(shot.face,-.78,.78), path = clamp(shot.path,-.95,.95);
   const speed = clamp(shot.speed,.35,9.5), angle = shot.aim + .76*face + .24*path;
   const x = Math.sin(angle), z = -Math.cos(angle), ground = surfaceAt(h,b.x,b.z);
-  const y = ground.dx*x + ground.dz*z, scale = speed / Math.hypot(1,y);
+  const normal=b.support;
+  const y = normal ? -(normal[0]*x+normal[2]*z)/normal[1] : ground.dx*x + ground.dz*z;
+  const scale = speed / Math.hypot(1,y);
   b.lie = [b.x,b.y,b.z];
   b.vx=x*scale; b.vy=y*scale; b.vz=z*scale;
   b.spin=clamp((face-path)*speed*1.9,-10,10);
@@ -135,10 +139,25 @@ function groundContact(b, ground) {
   if (hit && (b.vy-b.vx*ground.dx-b.vz*ground.dz)*n<.12) b.grounded=true;
 }
 
-function moveBall(s, player, h, dt) {
+function sweptPaddle(b,m,pose,h){
+  const cos=Math.cos(pose.angle),sin=Math.sin(pose.angle);
+  const x=b.x-pose.x,z=b.z-pose.z;
+  const along=clamp(x*cos+z*sin,-m.half,m.half);
+  const dx=x-along*cos,dz=z-along*sin,d=Math.hypot(dx,dz);
+  if(d>=m.r+RADIUS)return 0;
+  const g=surfaceAt(h,b.x,b.z);
+  if(b.y>g.height+m.height+RADIUS || b.y<g.height-RADIUS)return 0;
+  const vx=pose.vx-pose.omega*z,vz=pose.vz+pose.omega*x;
+  b.vx-=vx;b.vz-=vz;
+  const sound=prism(b,d-m.r,d?dx/d:-sin,d?dz/d:cos,g.height+m.height,g);
+  b.vx+=vx;b.vz+=vz;
+  return sound;
+}
+
+function moveBall(s, player, h, dt, poses) {
   const b=s.balls[player];
   const wasGrounded=b.grounded;
-  b.grounded=false; b.elapsed+=dt;
+  b.grounded=false; b.support=null; b.elapsed+=dt;
   if (wasGrounded) {
     const speed=Math.hypot(b.vx,b.vy,b.vz);
     const drag=speed?Math.max(0,1-(.88+.105*speed)*dt/speed):0;
@@ -152,6 +171,7 @@ function moveBall(s, player, h, dt) {
   const cx=b.x-h.cup[0], cz=b.z-h.cup[1], radial=Math.hypot(cx,cz);
   const outer=CUP_RADIUS+LIP_RADIUS;
   const atCup=radial<outer;
+  const pool=poolContact(h,b.x,b.z);
   let sound=0;
   if (atCup) {
     const top=surfaceAt(h,h.cup[0],h.cup[1]).height;
@@ -169,6 +189,11 @@ function moveBall(s, player, h, dt) {
         return SOUNDS.cup;
       }
     }
+  } else if (pool) {
+    if(pool.depth<RADIUS){
+      const g=surfaceAt(h,b.x,b.z);
+      sound|=prism(b,pool.depth,pool.nx,pool.nz,g.height,g);
+    }
   } else if (edge.inside) groundContact(b,surfaceAt(h,b.x,b.z));
 
   if (edge.dist < RADIUS+RAIL_WIDTH) {
@@ -184,15 +209,26 @@ function moveBall(s, player, h, dt) {
     const g=surfaceAt(h,b.x,b.z);
     sound|=prism(b,d-o.r,d?dx/d:1,d?dz/d:0,g.height+o.height,g);
   }
-  if (b.y < -2 || b.elapsed > 35 || (!edge.inside && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.04)) {
+  for(const tube of h.tubes||[]){
+    const wall=tubeContact(tube,b,RADIUS);
+    if(!wall)continue;
+    const {nx,ny,nz,depth}=wall,approach=b.vx*nx+b.vy*ny+b.vz*nz;
+    contact(b,nx,ny,nz,depth,.28);
+    if(ny>.48 && approach<.13){b.grounded=true;b.support=[nx,ny,nz];}
+    if(approach<-.8 && ny<.6)sound|=SOUNDS.rail;
+  }
+  for(let i=0;i<poses.length;i++)sound|=sweptPaddle(b,h.movers[i],poses[i],h);
+  const splashed=pool && b.y-RADIUS<=surfaceAt(h,b.x,b.z).height-POOL_DEPTH;
+  if (splashed || b.y < -2 || b.elapsed > 35 || (!edge.inside && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.04)) {
     [b.x,b.y,b.z]=b.lie;
-    b.recovered=true; b.grounded=true; finish(s,player,false);
+    b.recovered=splashed?'water':true; b.grounded=true; b.support=null; finish(s,player,false);
     return sound|SOUNDS.recovery;
   }
   if (!atCup && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.038) {
     // Allow a ball climbing a steep bank to roll back. A ball pinned against
     // a downhill obstacle instead stays slow across many consecutive steps.
-    const ground=surfaceAt(h,b.x,b.z), grade=Math.hypot(ground.dx,ground.dz);
+    const ground=surfaceAt(h,b.x,b.z);
+    const grade=b.support?Math.hypot(b.support[0],b.support[2])/b.support[1]:Math.hypot(ground.dx,ground.dz);
     b.stillTime+=dt;
     if (GRAVITY*grade/Math.hypot(1,grade)<1.05 || b.stillTime>.45) finish(s,player,false);
   } else b.stillTime=0;
@@ -200,9 +236,20 @@ function moveBall(s, player, h, dt) {
 }
 
 export function step(s,h,dt=STEP) {
+  if(s.phase!=='play')return 0;
+  s.time+=dt;
+  const poses=(h.movers||[]).map(m=>moverPose(m,s.time));
   let sound=0;
   for (let i=0;i<s.count;i++) {
-    if (s.balls[i].phase==='moving') sound|=moveBall(s,i,h,dt);
+    const b=s.balls[i];
+    if(b.phase==='moving'){sound|=moveBall(s,i,h,dt,poses);continue;}
+    if(b.phase!=='ready'||!poses.length)continue;
+    // A waiting ball can be swept away. Preserve the shot count and previous lie.
+    const x=b.x,z=b.z;
+    for(let j=0;j<poses.length;j++)sound|=sweptPaddle(b,h.movers[j],poses[j],h);
+    if(Math.hypot(b.x-x,b.z-z,b.vx,b.vz)>.001){
+      b.phase='moving';b.elapsed=b.stillTime=0;b.recovered=false;s.serial++;
+    }
   }
   return sound;
 }

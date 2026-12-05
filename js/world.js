@@ -1,7 +1,9 @@
 import * as T from '../vendor/three.module.js';
 import {palm, planting, rocks, beachSet, cloud} from './scenery.js';
-import {RADIUS, CUP_RADIUS, LIP_RADIUS, CUP_DEPTH} from './course.js?v=3';
-import {surfaceAt} from './layouts.js?v=3';
+import {RADIUS, CUP_RADIUS, LIP_RADIUS, CUP_DEPTH} from './course.js?v=4';
+import {surfaceAt} from './layouts.js?v=4';
+import {buildAdventureArt} from './adventure-art.js?v=4';
+import {jumpGapAt,poolOutline,POOL_DEPTH} from './hazards.js?v=4';
 
 const TAU=Math.PI*2, V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
 const mat=(color,opts={})=>new T.MeshStandardMaterial({color,roughness:.8,...opts});
@@ -44,9 +46,29 @@ function sandTexture(){
 const sandMat=mat('white',{map:sandTexture()}), grass=mat('white',{map:turf()}),
   cream=mat('#ffedc8'), railPink=mat('#ed8d6f'), wood=mat('#9f643d'),
   deep=mat('#214a39'), white=mat('#fff8dc'), coral=mat('#ff654f');
+const contours={value:0};
+grass.onBeforeCompile=shader=>{
+  shader.uniforms.contours=contours;
+  shader.vertexShader='varying float turfHeight;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\nturfHeight=position.y;');
+  shader.fragmentShader='varying float turfHeight; uniform float contours;\n'+shader.fragmentShader.replace('#include <map_fragment>',
+    `#include <map_fragment>
+    float level=turfHeight*4.;
+    float change=max(fwidth(level),.0001);
+    float edge=abs(fract(level+.5)-.5)/change;
+    float line=(1.-smoothstep(.45,1.35,edge))*smoothstep(.12,.22,turfHeight)*smoothstep(.0001,.003,change);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.95,.63),line*contours*.72);`);
+};
 const liner=mat('#294237',{side:T.DoubleSide}), lip=mat('#d8dda9',{side:T.DoubleSide});
 const teeMat=mat('#ecf1a5',{transparent:true,opacity:.76});
 const bumperSide=mat('#cf9176'), bumperTop=mat('#f4c5a2'), bumperStripe=mat('#fff1cc');
+const poolSide=mat('#427976',{side:T.DoubleSide}),poolRim=mat('#f9d9a6',{side:T.DoubleSide});
+const poolWater=new T.ShaderMaterial({uniforms:{t:{value:0}},side:T.DoubleSide,vertexShader:
+  'varying vec2 p;void main(){p=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:`uniform float t;varying vec2 p;void main(){
+    float wave=sin(p.x*16.+1.4*sin(p.y*11.+t*.9)+t)+cos(p.y*13.-t*1.15);
+    float line=1.-smoothstep(.02,.27,abs(wave));
+    gl_FragColor=vec4(mix(vec3(.055,.60,.68),vec3(.47,.91,.86),.58*line),1.);}`});
 const up=V(0,1,0), diskNormal=V(0,0,1);
 const shoreLevels=[[.02,-.41],[.72,-.43],[.86,-.49],[.94,-.62],[.995,-.96],[1.03,-1.26],[1.095,-1.56],[1.12,-1.72]];
 function polar(a) {return 1+.068*Math.sin(3*a+.8)+.048*Math.cos(5*a-.5)+.023*Math.sin(7*a+.3);}
@@ -101,6 +123,9 @@ function playingSurface(h) {
   const shape=new T.Shape(h.boundary.map(([x,z])=>new T.Vector2(x,-z)));
   const cutout=new T.Path();cutout.absarc(h.cup[0],-h.cup[1],CUP_RADIUS+LIP_RADIUS,0,TAU,true);
   shape.holes.push(cutout);
+  for(const r of h.ramps||[])if(r.jumpGap){
+    shape.holes.push(new T.Path(poolOutline(r).map(([x,z])=>new T.Vector2(x,-z))));
+  }
   const base=new T.ShapeGeometry(shape,48), xy=base.attributes.position, indices=base.index.array;
   const xz=[],pos=[],norm=[],uv=[],faces=[],midpoints=new Map();
   function vertex(x,z){
@@ -110,9 +135,18 @@ function playingSurface(h) {
   }
   for(let i=0;i<xy.count;i++)vertex(xy.getX(i),-xy.getY(i));
   const distanceSq=(a,b)=>(xz[a][0]-xz[b][0])**2+(xz[a][1]-xz[b][1])**2;
+  const rampBounds=(h.ramps||[]).map(r=>{
+    const endX=r.x+Math.sin(r.angle)*(r.length+1),endZ=r.z-Math.cos(r.angle)*(r.length+1);
+    const margin=r.width/2+.7;
+    return [Math.min(r.x,endX)-margin,Math.max(r.x,endX)+margin,Math.min(r.z,endZ)-margin,Math.max(r.z,endZ)+margin];
+  });
   function triangle(a,b,c){
     const ab=distanceSq(a,b),bc=distanceSq(b,c),ca=distanceSq(c,a);
-    if(Math.max(ab,bc,ca)<=.55**2){faces.push(a,b,c);return;}
+    const nearRamp=rampBounds.some(([x0,x1,z0,z1])=>
+      Math.min(xz[a][0],xz[b][0],xz[c][0])<x1 && Math.max(xz[a][0],xz[b][0],xz[c][0])>x0 &&
+      Math.min(xz[a][1],xz[b][1],xz[c][1])<z1 && Math.max(xz[a][1],xz[b][1],xz[c][1])>z0);
+    const resolution=nearRamp ? .18 : .52;
+    if(Math.max(ab,bc,ca)<=resolution**2){faces.push(a,b,c);return;}
     // Refine the longest edge; neighbouring faces share midpoint vertices.
     if(bc>ab && bc>=ca)[a,b,c]=[b,c,a];
     else if(ca>ab)[a,b,c]=[c,a,b];
@@ -122,7 +156,7 @@ function playingSurface(h) {
     triangle(a,m,c);triangle(m,b,c);
   }
   for(let i=0;i<indices.length;i+=3){
-    if(h.terrain?.length)triangle(indices[i],indices[i+1],indices[i+2]);
+    if(h.terrain?.length||h.ramps?.length)triangle(indices[i],indices[i+1],indices[i+2]);
     else faces.push(indices[i],indices[i+1],indices[i+2]);
   }
   base.dispose();
@@ -184,6 +218,17 @@ function course(parent,h){
     put(parent,mesh(new T.BoxGeometry(.19,.008,.04),teeMat),x,surfaceAt(h,x,z).height+.009,z);
   }
   for(const bumper of h.obstacles)obstacle(parent,h,bumper);
+  for(const r of h.ramps||[])if(r.jumpGap){
+    const ring=poolOutline(r),verts=[];
+    const cx=ring.reduce((sum,p)=>sum+p[0],0)/ring.length,cz=ring.reduce((sum,p)=>sum+p[1],0)/ring.length;
+    const y=surfaceAt(h,cx,cz).height-POOL_DEPTH;
+    for(let i=0;i<ring.length;i++){
+      const [x,z]=ring[i],[nx,nz]=ring[(i+1)%ring.length];
+      verts.push(cx,y,cz,x,y,z,nx,y,nz);
+    }
+    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(verts,3));parent.add(mesh(g,poolWater));
+    ribbon(parent,ring,[[0,-POOL_DEPTH-.04,0],[0,.006,0],[-.065,.006,1]],[poolSide,poolRim],h);
+  }
 }
 function flag(parent,h,index) {
   const height=2.8;
@@ -362,7 +407,7 @@ export class World {
     }});this.scene.add(this.remoteClub);
     this.dots=[];const dotMat=new T.MeshBasicMaterial({color:'#fffee5',transparent:true,opacity:.78});
     for(let i=0;i<10;i++){const m=mesh(new T.CircleGeometry(.035,16),dotMat);m.rotation.x=-Math.PI/2;this.scene.add(m);this.dots.push(m);}
-    this.hole=-1;this.orbit=.66;this.dragOrbit=0;this.game=false;this.overview=false;this.snap=true;
+    this.hole=-1;this.game=false;this.overview=false;this.showContours=true;this.snap=true;
     this.setCourse(courseArray);
     this.resizeObserver=new ResizeObserver(()=>this.resize());this.resizeObserver.observe(canvas.parentElement);this.resize();
   }
@@ -378,13 +423,19 @@ export class World {
     if(this.layout){
       this.scene.remove(this.layout);
       this.layout.traverse(m=>m.geometry?.dispose());
+      const materials=new Set();
+      this.art.group.traverse(m=>{if(m.material)for(const mat of [].concat(m.material))materials.add(mat);});
+      for(const material of materials)material.dispose();
       this.flagMesh.material.map.dispose();this.flagMesh.material.dispose();
     }
     this.hole=index;this.layout=new T.Group();this.scene.add(this.layout);course(this.layout,h);
+    this.art=buildAdventureArt(h);this.layout.add(this.art.group);
     this.pin=new T.Group();this.pin.position.y=surfaceAt(h,...h.cup).height;this.layout.add(this.pin);
     this.flagMesh=flag(this.pin,h,index);
     this.isle=fitBeach(h,this.props);
     const {cx,cz,rx,rz}=this.isle;
+    this.resetInspection();
+    this.boat.position.z=cz-rz*1.18-3;
     this.sand.scale.set(rx/6.7,1,rz/9.25);this.sand.position.set(cx,0,cz);
     this.water.uniforms.isle.value.set(cx,cz,rx,rz);
     this.sandCut.value.set(...h.cup,CUP_RADIUS+LIP_RADIUS);
@@ -392,6 +443,30 @@ export class World {
     Object.assign(shadowCam,{left:-span,right:span,top:span,bottom:-span});shadowCam.updateProjectionMatrix();
     this.sun.target.position.set(cx,0,cz);this.sun.position.set(cx-12,23,cz+8);
     this.renderer.shadowMap.needsUpdate=true;this.snap=true;this.lastPhase='';this.finishUntil=0;
+  }
+  resetInspection(){
+    this.inspectYaw=.66;this.inspectPitch=.65;this.inspectZoom=1;
+    this.inspectX=this.isle.cx;this.inspectZ=this.isle.cz;
+  }
+  fitDistance(){
+    const fit=Math.max(this.isle.rx/7.7,this.isle.rz/9.35),aspect=this.w/this.h;
+    return fit*(this.game?Math.max(21.5,20/aspect):this.w<700?Math.max(24,24.7/aspect):Math.max(24.3,30/aspect));
+  }
+  focusBall(ball){
+    if(!ball)return;
+    this.inspectX=ball.x;this.inspectZ=ball.z;this.inspectZoom=5.8/this.fitDistance();
+  }
+  zoomInspection(factor){
+    this.inspectZoom=T.MathUtils.clamp(this.inspectZoom*factor,2.2/this.fitDistance(),1.8);
+  }
+  dragInspection(dx,dy,pan=false){
+    if(!pan){
+      this.inspectYaw-=dx*.006;this.inspectPitch=T.MathUtils.clamp(this.inspectPitch+dy*.006,.09,1.52);return;
+    }
+    const scale=this.fitDistance()*this.inspectZoom*.68/this.h;
+    const c=Math.cos(this.inspectYaw),s=Math.sin(this.inspectYaw);
+    this.inspectX=T.MathUtils.clamp(this.inspectX-scale*(dx*c+dy*s),this.isle.cx-this.isle.rx,this.isle.cx+this.isle.rx);
+    this.inspectZ=T.MathUtils.clamp(this.inspectZ+scale*(dx*s-dy*c),this.isle.cz-this.isle.rz,this.isle.cz+this.isle.rz);
   }
   poseClub(club,h,ball,angle,swing){
     const f=V(Math.sin(angle),0,-Math.cos(angle)),r=V(Math.cos(angle),0,Math.sin(angle));
@@ -412,17 +487,19 @@ export class World {
     const f=V(Math.sin(aim),0,-Math.cos(aim)),r=V(Math.cos(aim),0,Math.sin(aim));
     const target=V(),eye=V();let offsetX=0,offsetY=0;
     if(overview){
-      const a=this.orbit+this.dragOrbit, aspect=this.w/this.h;
-      const fit=Math.max(this.isle.rx/7.7,this.isle.rz/9.35);
-      const dist=fit*(menu?(narrow?Math.max(24,24.7/aspect):Math.max(24.3,30/aspect)):Math.max(21.5,20/aspect));
-      target.set(this.isle.cx,.5,this.isle.cz);eye.set(target.x+Math.sin(a)*dist*.82,dist*.62,target.z+Math.cos(a)*dist*.82);
+      const a=this.inspectYaw,pitch=this.inspectPitch,dist=this.fitDistance()*this.inspectZoom;
+      const height=surfaceAt(h,this.inspectX,this.inspectZ).height;
+      target.set(this.inspectX,height+.32,this.inspectZ);
+      eye.set(target.x+Math.sin(a)*dist*Math.cos(pitch),target.y+dist*Math.sin(pitch),target.z+Math.cos(a)*dist*Math.cos(pitch));
+      eye.y=Math.max(eye.y,surfaceAt(h,eye.x,eye.z).height+.45);
       if(menu){offsetX=narrow?0:-.175;offsetY=narrow?-.16:.045;}
     }else{
       const ball=V(b.x,b.y-RADIUS,b.z),roll=b.phase==='moving'||finishView;
       if(roll){
         const cup=V(h.cup[0],surfaceAt(h,...h.cup).height,h.cup[1]);
         const near=1-T.MathUtils.smoothstep(Math.hypot(b.x-cup.x,b.z-cup.z),.8,3.7);
-        target.copy(ball).lerp(cup,.12+.35*near);target.y=Math.max(cup.y-.12,target.y);
+        target.copy(ball).lerp(cup,Math.min(.12+.35*near,1/Math.max(1,ball.distanceTo(cup))));
+        if(near)target.y=Math.max(cup.y-.12,target.y);
         eye.copy(target).addScaledVector(r,-(6.2-3.7*near)).addScaledVector(f,-(1.5-1.05*near));eye.y+=7.4-4.15*near;
       }else{
         target.copy(ball).addScaledVector(f,.86);
@@ -435,10 +512,10 @@ export class World {
     this.eye.lerp(eye,blend);this.target.lerp(target,blend);this.camera.position.copy(this.eye);this.camera.lookAt(this.target);this.snap=false;
     // Close stances can place the camera inside a palm canopy. Keep the
     // sightline to the ball clear while retaining the rest of the beach.
-    const toBall=V(b.x,b.y,b.z).sub(this.eye), ballDistance=toBall.length();
+    const toBall=(overview?this.target.clone():V(b.x,b.y,b.z)).sub(this.eye), ballDistance=toBall.length();
     this.sight.set(this.eye,toBall.normalize());
     this.props.forEach(({obj,box})=>{
-      obj.visible=overview || !(box.containsPoint(this.eye) || (this.sight.intersectBox(box,this.sightHit)&&this.sightHit.distanceTo(this.eye)<ballDistance));
+      obj.visible=(overview&&this.inspectZoom>=.9&&this.inspectPitch>.4) || !(box.containsPoint(this.eye) || (this.sight.intersectBox(box,this.sightHit)&&this.sightHit.distanceTo(this.eye)<ballDistance));
     });
     this.balls.forEach((m,i)=>{
       const ball=s?.balls[i] || (i===0?b:null);
@@ -449,7 +526,7 @@ export class World {
       if(ball.spin)m.rotation.y+=ball.spin*dt;
       m.position.copy(dest);
       const ground=featureBelow(h,ball.x,ball.z),air=Math.max(0,ball.y-ground.height-RADIUS),shade=this.shades[i];
-      shade.visible=ball.y>=ground.height && Math.hypot(ball.x-h.cup[0],ball.z-h.cup[1])>CUP_RADIUS+.03;
+      shade.visible=ball.y>=ground.height && !jumpGapAt(h,ball.x,ball.z) && Math.hypot(ball.x-h.cup[0],ball.z-h.cup[1])>CUP_RADIUS+.03;
       shade.position.set(ball.x,ground.height+.009,ball.z);shade.quaternion.setFromUnitVectors(diskNormal,V(-ground.dx,1,-ground.dz).normalize());
       shade.material.opacity=.27/(1+air*2.4);shade.scale.setScalar(1+Math.min(.55,air*.33));
     });
@@ -463,7 +540,7 @@ export class World {
       m.visible=lineVisible;if(!m.visible)return;
       const x=b.x+f.x*(.4+i*.22),z=b.z+f.z*(.4+i*.22),g=featureBelow(h,x,z);
       lineVisible=onGreen(h.boundary,x,z)&&Math.hypot(x-h.cup[0],z-h.cup[1])>CUP_RADIUS+LIP_RADIUS&&!(g.bumper&&g.height>b.y);
-      m.visible=lineVisible;
+      m.visible=lineVisible&&!jumpGapAt(h,x,z);
       m.position.set(x,g.height+.012,z);m.quaternion.setFromUnitVectors(diskNormal,V(-g.dx,1,-g.dz).normalize());
     });
     // Lift the flagstick out of play as either ball approaches the rim.
@@ -472,6 +549,9 @@ export class World {
     const arr=this.flagMesh.geometry.attributes.position;
     for(let i=0;i<arr.count;i++){const x=arr.getX(i);arr.setZ(i,x*(.12*Math.sin(x*5-time*2.5)+.055*Math.cos(x*8-time*1.9)));}arr.needsUpdate=true;
     this.water.uniforms.time.value=time;this.boat.rotation.z=Math.sin(time*.8)*.04;this.boat.position.y=-1.28+Math.sin(time)*.045;
+    contours.value=this.game&&this.overview&&this.showContours?1:0;
+    this.art.update(s?s.time:time);
+    poolWater.uniforms.t.value=time;
     this.renderer.render(this.scene,this.camera);
   }
 }

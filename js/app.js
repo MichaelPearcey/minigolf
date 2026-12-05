@@ -1,7 +1,8 @@
-import {World} from './world.js?v=3';
-import {newRound,nextHole,strike,acceptGuestShot,step,clamp,STROKE_LIMIT,STEP,SOUNDS} from './course.js?v=3';
-import {HOLE_COUNT,generateCourse} from './layouts.js?v=3';
-import {Room,validCode} from './network.js?rooms=3';
+import {World} from './world.js?v=4';
+import {newRound,nextHole,strike,acceptGuestShot,step,clamp,STROKE_LIMIT,STEP,SOUNDS} from './course.js?v=4';
+import {HOLE_COUNT,generateCourse,generateClassicCourse} from './layouts.js?v=4';
+import {Room,validCode} from './network.js?rooms=4';
+import {installInspection} from './inspection.js?v=4';
 
 const $=id=>document.getElementById(id), icon=name=>'<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 const canvas=$('world'),dialog=$('modal'),content=$('modal-content'),keys=new Set();
@@ -11,7 +12,8 @@ function freshSeed(previous){
 }
 let courseSeed=freshSeed(),holes=generateCourse(courseSeed),world;
 try{world=new World(canvas,holes);}catch(error){console.error(error);$('graphics-error').hidden=false;$('solo').disabled=$('online').disabled=true;}
-let state=null,mode='club',role=0,preview=0,aim=0,baseAim=0,trim=0,stroke=null,orbitDrag=null;
+let state=null,mode='club',role=0,preview=0,aim=0,baseAim=0,trim=0,stroke=null;
+let cancelInspection=()=>{},snapshotAt=0;
 let modalKind='',feedbackTime=0,pendingShot=null,lastStateKey='',remoteBalls=null,awaitingState=false,scoreShown='';
 let muted=true,ctx=null,saved=null,networkTime=0,clock=performance.now(),acc=0;
 let friendStance=null,stanceTime=0,stanceKey='',rangeTime=0;
@@ -43,7 +45,7 @@ dialog.addEventListener('click',e=>{if(e.target===dialog){const b=dialog.getBoun
 const eyebrow=t=>'<div class="eyebrow"><span class="tiny-line"></span>'+t+'</div>';
 function showHelp(){
   openModal('help',eyebrow('SWING GUIDE')+'<h2>Find your stroke.</h2><div class="swing-demo" aria-hidden="true"><i class="demo-ball"></i><i class="demo-club"></i></div>'+
-    '<ol class="instructions"><li><strong>Line up.</strong> The view looks over your shoulder. Use A / D or the aim buttons to line up the dotted guide. V shows the whole hole.</li>'+
+    '<ol class="instructions"><li><strong>Scout the green.</strong> Press V for Course view. Drag sideways to orbit or vertically to tilt down to turf level. Shift-drag or right-drag to pan and scroll to zoom. Press V again to putt. A / D aims your shot.</li>'+
     '<li><strong>Draw back and strike.</strong> Hold the left mouse button on the green. Move right at least a finger-width, then sweep left through your starting point. Impact speed sets the pace.</li>'+
     '<li><strong>Work the face.</strong> Curving your backswing opens or closes the face. Your approach angle and face angle set launch and sidespin. The wheel or Q / E fine-tunes the face.</li></ol>'+
     '<p class="note">In multiplayer, putt as soon as your own ball stops. Both players can swing together. Finish all 18 holes with the fewest strokes.</p><button class="button primary" id="help-done">Got it</button>');
@@ -70,13 +72,29 @@ $('guide-prev').onclick=()=>selectHole(Math.max(0,preview-preview%2-2));
 $('guide-next').onclick=()=>selectHole(Math.min(HOLE_COUNT-2,preview-preview%2+2));
 function drawMap(c,h,i){
   c.fillStyle=i%2?'#f0d1a6':'#a4d9c0';c.fillRect(0,0,160,112);
-  c.save();c.translate(79,56);c.rotate(.98);c.scale(7.6,7.6);
+  const a=.98,cs=Math.cos(a),sn=Math.sin(a);
+  const px=h.boundary.map(([x,z])=>x*cs-z*sn),py=h.boundary.map(([x,z])=>x*sn+z*cs);
+  const x0=Math.min(...px),x1=Math.max(...px),y0=Math.min(...py),y1=Math.max(...py);
+  const scale=Math.min(142/(x1-x0),91/(y1-y0));
+  c.save();c.translate(80-scale*(x0+x1)/2,57-scale*(y0+y1)/2);c.scale(scale,scale);c.rotate(a);
   const path=new Path2D();h.boundary.forEach(([x,z],j)=>path[j?'lineTo':'moveTo'](x,z));path.closePath();
   c.lineJoin='round';c.strokeStyle=i?'#e2b17e':'#e3dd99';c.lineWidth=2.2;c.stroke(path);c.strokeStyle='#fff3ca';c.lineWidth=1.2;c.stroke(path);
   c.fillStyle=i?'#81b977':'#71af7a';c.fill(path);c.save();c.clip(path);c.fillStyle='#ffffff24';
-  for(let z=-9;z<9;z+=2.7)c.fillRect(-5,z,10,1.35);c.restore();
+  for(let z=-20;z<20;z+=2.7)c.fillRect(-15,z,30,1.35);c.restore();
   c.lineCap='round';c.strokeStyle='#938773';
   for(const o of h.obstacles){c.lineWidth=o.r*2;c.beginPath();c.moveTo(...o.a);c.lineTo(...o.b);c.stroke();}
+  for(const tube of h.tubes||[]){
+    c.lineWidth=tube.radius*2;c.strokeStyle='#32868b';c.beginPath();
+    tube.points.forEach(([x,y,z],j)=>j?c.lineTo(x,z):c.moveTo(x,z));c.stroke();
+  }
+  for(const ramp of h.ramps||[]){
+    c.save();c.translate(ramp.x,ramp.z);c.rotate(ramp.angle);c.fillStyle='#ecb45c';
+    c.fillRect(-ramp.width*.42,-ramp.length,ramp.width*.84,ramp.length);c.restore();
+  }
+  for(const m of h.movers||[]){
+    c.save();c.translate(m.x,m.z);c.rotate(m.angle);c.lineWidth=m.r*2;
+    c.strokeStyle='#b74e42';c.beginPath();c.moveTo(-m.half,0);c.lineTo(m.half,0);c.stroke();c.restore();
+  }
   c.fillStyle='#365e44';c.beginPath();c.arc(...h.cup,.32,0,Math.PI*2);c.fill();c.fillStyle='white';c.beginPath();c.arc(...h.tee,.26,0,Math.PI*2);c.fill();
   c.translate(...h.cup);c.rotate(-.98);c.strokeStyle='#385548';c.lineWidth=.19;c.beginPath();c.moveTo(0,0);c.lineTo(0,-2.5);c.stroke();c.fillStyle='#f06f50';c.beginPath();c.moveTo(0,-2.5);c.lineTo(1.8,-2.05);c.lineTo(0,-1.55);c.fill();c.restore();
 }
@@ -88,7 +106,7 @@ function loadCourse(seed){
 function feedback(text,ms=2700){$('feedback').textContent=text;feedbackTime=performance.now()+ms;}
 function cancelInput(){
   if(stroke && canvas.hasPointerCapture(stroke.id))canvas.releasePointerCapture(stroke.id);
-  stroke=null;orbitDrag=null;keys.clear();
+  stroke=null;cancelInspection();keys.clear();
   if(state?.balls[role]?.phase==='ready')$('instruction').textContent='Hold, draw right, swing left';
 }
 function startRound(count,myRole=0,seed=courseSeed){
@@ -129,7 +147,7 @@ function roundScore(){
   const totals=state.scores.map(row=>row.reduce((a,n)=>a+(n||0),0));
   let title=last?'Round complete.':'Hole complete.';
   if(last && state.count===2)title=totals[0]===totals[1]?'A tied round.':totals[role]<totals[1-role]?'You win!':'Your friend wins!';
-  if(last){saved={seed:state.seed,scores:state.scores.map(r=>[...r])};try{localStorage.setItem('palm-putt-score',JSON.stringify(saved));}catch{}}
+  if(last){saved={version:4,seed:state.seed,scores:state.scores.map(r=>[...r])};try{localStorage.setItem('palm-putt-score',JSON.stringify(saved));}catch{}}
   const detail=state.balls.some(b=>!b.sunk)?'<p class="note">The stroke cap is '+STROKE_LIMIT+' per hole.</p>':'';
   const next=last?'Play a new course':'Play hole '+numberLabel(state.hole+1);
   openModal('round-score',eyebrow(last?'COCONUT COVE · FINAL SCORE':'COCONUT COVE · HOLE '+numberLabel(state.hole))+
@@ -148,7 +166,7 @@ $('score-open').onclick=()=>{
     const legacy=saved.seed===undefined;
     const length=legacy?2:HOLE_COUNT;
     if((legacy||Number.isInteger(saved.seed))&&saved.scores.every(r=>Array.isArray(r)&&r.length===length&&r.every(n=>Number.isInteger(n)&&n>=0&&n<=STROKE_LIMIT))){
-      layout=legacy?[{name:'Palm Straight',par:2},{name:'Pebble Pass',par:3}]:generateCourse(saved.seed);
+      layout=legacy?[{name:'Palm Straight',par:2},{name:'Pebble Pass',par:3}]:saved.version===4?generateCourse(saved.seed):generateClassicCourse(saved.seed);
       scores=saved.scores;
     }
   }
@@ -175,7 +193,7 @@ function broadcast(type='state',ack){if(mode==='online'&&role===0)room.send({typ
 const room=new Room({
   waiting(code){
     openModal('room',eyebrow('ROOM OPEN')+'<h2>Invite your friend.</h2><p>Share the link or room code. The round starts when your friend joins.</p><div class="room-code">'+code+'</div><div class="link-field"><label for="invite-link">Invite link</label><input id="invite-link" readonly></div><button id="copy-invite" class="button primary">'+icon('copy')+'Copy invite link</button><p class="sub-status" role="status">Waiting for a second player…</p>');
-    const url=new URL(location.href);url.searchParams.set('rooms','3');url.hash='room='+code;$('invite-link').value=url.href;
+    const url=new URL(location.href);url.searchParams.set('rooms','4');url.hash='room='+code;$('invite-link').value=url.href;
     if(['localhost','127.0.0.1','[::1]'].includes(location.hostname))content.querySelector('.sub-status').textContent='Local test room. For a friend on another computer, create the room from your published site.';
     $('copy-invite').onclick=async()=>{try{await navigator.clipboard.writeText(url.href);$('copy-invite').textContent='Link copied';}catch{$('invite-link').select();$('copy-invite').textContent='Press Ctrl+C to copy';}};
   },
@@ -216,7 +234,7 @@ const room=new Room({
     if(!reset && (incoming.seed!==state.seed || incoming.serial<state.serial))return;
     if(reset)startRound(2,1,incoming.seed);
     const was=state.balls[1].phase,changing=state.hole!==incoming.hole;
-    state=incoming;
+    state=incoming;snapshotAt=performance.now();
     if(pendingShot && (changing || state.balls[1].strokes>=pendingShot.number ||
        (d.ack?.number===pendingShot.number && d.ack.seed===pendingShot.seed && d.ack.hole===pendingShot.hole)))pendingShot=null;
     if(changing){closeModal(true);world.snap=true;remoteBalls=null;friendStance=null;}
@@ -228,7 +246,7 @@ const room=new Room({
 });
 function validSnapshot(s){
   return s && s.count===2 && Number.isInteger(s.seed)&&s.seed>=0&&s.seed<=0xffffffff &&
-    Number.isInteger(s.hole)&&s.hole>=0&&s.hole<HOLE_COUNT && ['play','score'].includes(s.phase)&&Number.isSafeInteger(s.serial) &&
+    Number.isInteger(s.hole)&&s.hole>=0&&s.hole<HOLE_COUNT && Number.isFinite(s.time)&&s.time>=0 && ['play','score'].includes(s.phase)&&Number.isSafeInteger(s.serial) &&
     Array.isArray(s.balls)&&s.balls.length===2&&s.balls.every(b=>b&&['ready','moving','done'].includes(b.phase)&&
       ['x','y','z','vx','vy','vz','spin'].every(k=>Number.isFinite(b[k])) && Number.isInteger(b.strokes)&&b.strokes>=0&&b.strokes<=STROKE_LIMIT&&
       (!b.last||['aim','speed','face','path','spin'].every(k=>Number.isFinite(b.last[k])))) &&
@@ -250,6 +268,8 @@ function syncUI(){
   const key=[state.seed,state.hole,b.phase,b.strokes].join('/');
   if(key!==lastStateKey){
     lastStateKey=key;stanceKey='';
+    $('inspect-feature').textContent=h.description;
+    $('contours').hidden=!h.terrain.length&&!h.ramps.length;
     $('hole-index').textContent='HOLE '+numberLabel(state.hole)+' / '+HOLE_COUNT+'  ·  PAR '+h.par;$('hole-title').textContent=h.name;
     $('range').textContent=Math.hypot(h.cup[0]-b.x,h.cup[1]-b.z).toFixed(1)+' m to cup';
     $('status').style.setProperty('--ball-color',role===1?'#ffac36':'#fffbeb');
@@ -258,8 +278,9 @@ function syncUI(){
       aim=baseAim=Math.atan2(h.cup[0]-b.x,b.z-h.cup[1]);trim=0;cancelInput();
       $('instruction').textContent='Hold, draw right, swing left';
       $('stroke-hint').textContent='Cross your starting point to strike.';
-      if(b.recovered)feedback('Out of play · back to your previous lie.');
+      if(b.recovered)feedback((b.recovered==='water'?'Splash':'Out of play')+' · back to your previous lie.');
     }else if(b.phase==='moving'){
+      if(stroke)cancelInput();
       $('instruction').textContent='Ball in motion';$('stroke-hint').textContent='Putt again when your ball stops.';
     }else{
       $('instruction').textContent=b.sunk?'In the cup':'Stroke cap reached';
@@ -288,8 +309,22 @@ function adjustAim(n){if(state?.balls[role]?.phase!=='ready'||stroke||dialog.ope
 $('aim-left').onclick=()=>adjustAim(-Math.PI/90);$('aim-right').onclick=()=>adjustAim(Math.PI/90);
 function toggleView(){if(!state||dialog.open)return;cancelInput();world.overview=!world.overview;document.body.classList.toggle('overview',world.overview);$('view').lastElementChild.textContent=world.overview?'Putting view':'Course view';}
 $('view').onclick=toggleView;
+$('fit-hole').onclick=()=>world.resetInspection();
+$('focus-ball').onclick=()=>world.focusBall(state?.balls[role]);
+$('contours').onclick=()=>{world.showContours=!world.showContours;$('contours').setAttribute('aria-pressed',String(world.showContours));};
+const inspecting=()=>world && !dialog.open && (!state||world.overview);
+cancelInspection=installInspection(canvas,world,inspecting);
 window.addEventListener('keydown',e=>{
-  if(dialog.open)return;const k=e.key.toLowerCase();if(!state)return;
+  if(dialog.open)return;const k=e.key.toLowerCase();
+  if(inspecting()){
+    const arrows={arrowleft:[-22,0],arrowright:[22,0],arrowup:[0,-22],arrowdown:[0,22]};
+    if(arrows[k]){e.preventDefault();world.dragInspection(...arrows[k],e.shiftKey);return;}
+    if(['=','+','-','home','f'].includes(k)){
+      e.preventDefault();if(k==='home')world.resetInspection();else if(k==='f')world.focusBall(state?.balls[role]);
+      else world.zoomInspection(k==='-'?1.15:1/1.15);return;
+    }
+  }
+  if(!state)return;
   if(['a','d','arrowleft','arrowright','q','e','v'].includes(k)){e.preventDefault();keys.add(k);}
   if(k==='v'&&!e.repeat)toggleView();
 });window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
@@ -297,7 +332,6 @@ window.addEventListener('blur',cancelInput);document.addEventListener('visibilit
 canvas.addEventListener('wheel',e=>{if(!canSwing())return;e.preventDefault();trim=clamp(trim-Math.sign(e.deltaY)*Math.PI/180,-.52,.52);refreshReadings();},{passive:false});
 canvas.addEventListener('pointerdown',e=>{
   if(e.button!==0 || !e.isPrimary || !world)return;wakeAudio();
-  if(!state||world.overview){orbitDrag={id:e.pointerId,x:e.clientX,angle:world.dragOrbit};canvas.setPointerCapture(e.pointerId);return;}
   if(!canSwing())return;
   canvas.setPointerCapture(e.pointerId);stroke={id:e.pointerId,x:e.clientX,y:e.clientY,start:e.timeStamp,back:0,offset:0,face:trim,
     peak:0,atPeak:0,prev:{x:0,y:0,t:e.timeStamp},history:[{x:0,y:0,t:e.timeStamp}]};
@@ -337,28 +371,28 @@ function sample(e){
   $('instruction').textContent=s.peak>=19?'Swing left through the ball':'Draw the club right';refreshReadings();
 }
 canvas.addEventListener('pointermove',e=>{
-  if(orbitDrag&&e.pointerId===orbitDrag.id){world.dragOrbit=orbitDrag.angle-(e.clientX-orbitDrag.x)*.007;return;}
   if(!stroke)return;
   const all=e.getCoalescedEvents?.()||[];for(const v of all)sample(v);sample(e);
 });
 function endPointer(){
-  const id=stroke?.id??orbitDrag?.id;stroke=null;orbitDrag=null;
+  const id=stroke?.id;stroke=null;
   if(id!==undefined&&canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
   if(state?.balls[role]?.phase==='ready')$('instruction').textContent='Hold, draw right, swing left';refreshReadings();
 }
 canvas.addEventListener('pointerup',e=>{if(stroke)sample(e);endPointer();});
-canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('lostpointercapture',()=>{if(stroke||orbitDrag)endPointer();});
+canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('lostpointercapture',()=>{if(stroke)endPointer();});
 function frame(now){
   const elapsed=Math.max(0,(now-clock)/1000),dt=Math.min(.08,elapsed);clock=now;
   if(feedbackTime&&now>feedbackTime){$('feedback').textContent='';feedbackTime=0;}
-  if(state && role===0 && state.balls.some(b=>b.phase==='moving') && (mode==='solo'||room.active)){
+  const rolling=state?.balls.some(b=>b.phase==='moving');
+  if(state?.phase==='play' && role===0 && (rolling||holes[state.hole].movers?.length) && (mode==='solo'||room.active)){
     const oldSerial=state.serial;let events=0;
     acc+=Math.min(.5,elapsed);
     while(acc>=STEP){events|=step(state,holes[state.hole],STEP);acc-=STEP;}
     if(events&SOUNDS.rail)tone(195,.06,.04);
     if(events&SOUNDS.cup)tone(470,.12);
     if(oldSerial!==state.serial)syncUI();
-    if(oldSerial!==state.serial || now-networkTime>65){broadcast();networkTime=now;}
+    if(oldSerial!==state.serial || now-networkTime>(rolling?65:400)){broadcast();networkTime=now;}
   }else acc=0;
   if(state&&canSwing()&&!stroke&&keys.size){
     const direction=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));adjustAim(direction*dt*.83);
@@ -374,13 +408,14 @@ function frame(now){
   if(state&&role===1){
     if(!remoteBalls)remoteBalls=state.balls.map(b=>({...b}));
     remoteBalls=state.balls.map((b,i)=>{const old=remoteBalls[i],k=b.phase==='moving'?1-Math.exp(-dt*24):1;return {...b,x:old.x+(b.x-old.x)*k,y:old.y+(b.y-old.y)*k,z:old.z+(b.z-old.z)*k};});
-    display={...state,balls:remoteBalls};
+    const extrapolate=room.active&&state.phase==='play'?Math.min(.5,(now-snapshotAt)/1000):0;
+    display={...state,time:state.time+Math.max(0,extrapolate),balls:remoteBalls};
   }
   if(display?.balls[role]?.phase==='moving'&&now-rangeTime>150){
     const b=display.balls[role],cup=holes[display.hole].cup;
     $('range').textContent=Math.hypot(cup[0]-b.x,cup[1]-b.z).toFixed(1)+' m to cup';rangeTime=now;
   }
-  const mine=state?.balls[role],viewAim=mine?.phase==='moving'?mine.last.aim:aim;
+  const mine=state?.balls[role],viewAim=mine?.phase==='moving'&&mine.last?mine.last.aim:aim;
   world?.render(now/1000,dt,display,viewAim,stroke||{face:trim},role,friendStance);
   requestAnimationFrame(frame);
 }
