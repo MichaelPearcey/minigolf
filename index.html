@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#faf9ef">
   <title>Palm Putt · Coconut Cove</title>
   <link rel="icon" href="assets/flag.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3">
   <link rel="preload" href="assets/display.ttf" as="font" type="font/ttf" crossorigin>
-  <script type="module" src="js/app.js?rooms=2"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -40,7 +40,7 @@
       <section id="hero" aria-label="Coconut Cove course">
         <div class="eyebrow"><span class="twin"></span>TROPICAL MINI GOLF</div>
         <h1>Coconut <br>Cove<span>.</span></h1>
-        <div class="stats"><span><svg><use href="#i-flag"/></svg>2 holes</span><b></b><span>Par 5</span><b></b><span>1–2 players</span></div>
+        <div class="stats"><span><svg><use href="#i-flag"/></svg>18 holes</span><b></b><span id="course-par"></span><b></b><span>1–2 players</span></div>
         <div class="play-buttons">
           <button id="solo" class="button primary"><svg><use href="#i-play"/></svg>Play solo</button>
           <button id="online" class="button secondary"><svg><use href="#i-friends"/></svg>Play online</button>
@@ -48,7 +48,7 @@
       </section>
       <div id="orbit-label"><svg><use href="#i-orbit"/></svg>Drag to orbit</div>
       <div id="game-hud" hidden>
-        <section class="hole-hud glass"><div class="eyebrow" id="hole-index"></div><h2 id="hole-title"></h2><div id="range"></div></section>
+        <section class="hole-hud glass"><div class="eyebrow" id="hole-index"></div><h2 id="hole-title"></h2><div id="range"></div><div id="friend-status" hidden></div></section>
         <div id="status" class="turn glass" role="status"></div>
         <button id="view" class="view-button glass"><svg><use href="#i-orbit"/></svg><span>Course view</span></button>
         <div id="feedback" role="status"></div>
@@ -56,10 +56,10 @@
       <div id="graphics-error" hidden><h2>3D graphics unavailable</h2><p>Enable hardware acceleration in your browser, then reload the course.</p></div>
     </div>
     <section id="guide" aria-label="Course guide">
-      <div class="guide-head"><div class="eyebrow"><span class="tiny-line"></span>COURSE GUIDE</div><h2>The lineup</h2></div>
+      <div class="guide-head"><div class="eyebrow"><span class="tiny-line"></span>COURSE GUIDE</div><h2>The lineup</h2><div class="guide-pager"><button id="guide-prev" aria-label="Previous two holes"><svg><use href="#i-left"/></svg></button><span id="guide-range"></span><button id="guide-next" aria-label="Next two holes"><svg><use href="#i-right"/></svg></button></div></div>
       <div class="hole-cards">
-        <button class="hole-card selected" data-hole="0" aria-pressed="true"><canvas class="map-thumb" width="160" height="112" aria-hidden="true"></canvas><span class="card-info"><span class="card-num">HOLE 01 <i></i> PAR 2</span><strong>Palm Straight</strong><span class="card-sub">Open fairway</span></span><span class="view-dot"></span></button>
-        <button class="hole-card" data-hole="1" aria-pressed="false"><canvas class="map-thumb" width="160" height="112" aria-hidden="true"></canvas><span class="card-info"><span class="card-num">HOLE 02 <i></i> PAR 3</span><strong>Pebble Pass</strong><span class="card-sub">Stone bumper</span></span><span class="view-dot"></span></button>
+        <button class="hole-card"><canvas class="map-thumb" width="160" height="112" aria-hidden="true"></canvas><span class="card-info"><span class="card-num"></span><strong></strong><span class="card-sub"></span></span><span class="view-dot"></span></button>
+        <button class="hole-card"><canvas class="map-thumb" width="160" height="112" aria-hidden="true"></canvas><span class="card-info"><span class="card-num"></span><strong></strong><span class="card-sub"></span></span><span class="view-dot"></span></button>
       </div>
     </section>
     <section id="stroke-bar" hidden aria-label="Swing controls">

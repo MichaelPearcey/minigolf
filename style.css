@@ -17,3 +17,16 @@ dialog{padding:0;border:1px solid #8a9f8e;background:var(--cream);color:var(--in
 @media(max-width:699px){#hero h1 br{display:none}#range{font-size:.66rem}.turn{top:81px}}
 @media(max-width:540px){#nav-play{display:none}.topbar{gap:12px}.topbar nav{margin-left:auto}.tools{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+.guide-pager{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.7rem;font-weight:700;color:var(--small);font-variant-numeric:tabular-nums}
+.guide-pager button{display:grid;place-items:center;width:25px;height:24px;border:1px solid #b9c7b7;border-radius:6px;background:#f1f4e6;padding:2px}
+.guide-pager button:disabled{opacity:.32}
+.guide-pager svg{width:13px;height:13px}
+#friend-status{border-top:1px solid var(--line);padding-top:5px;margin-top:6px;font-size:.78rem;font-weight:620}
+.turn:before{background:var(--ball-color,#fffbed);border:1px solid #7e8c77}
+.score-scroll{max-height:min(45svh,370px);overflow:auto;overscroll-behavior:contain;margin:12px 0 8px}
+.modal-body .score-scroll table{margin:0}
+.score-scroll thead,.score-scroll tfoot{position:sticky;background:var(--cream);z-index:1}
+.score-scroll thead{top:0}.score-scroll tfoot{bottom:0}
+.score-scroll .current-hole{background:#eaf1dc}
+.modal-body tbody tr:last-child{font-weight:inherit}
+@media(max-width:699px){.guide-pager{margin:0 0 0 auto}.turn{top:110px}.guide-pager button{width:25px;height:23px}#friend-status{font-size:.7rem}}

@@ -1,96 +1,208 @@
+import {HOLE_COUNT, surfaceAt} from './layouts.js?v=3';
+
 export const RADIUS = 0.15;
 export const CUP_RADIUS = 0.36;
+export const LIP_RADIUS = 0.025;
+export const CUP_DEPTH = 0.55;
 export const STROKE_LIMIT = 12;
-export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const layouts = [
-  {
-    name: 'Palm Straight', par: 2, tee: [0, 5.05], cup: [0, -5.32],
-    outline: [[-1.45,6.6],[-2.04,5.65],[-2.04,2.1],[-2.2,-1.6],[-2.9,-4.0],[-2.65,-6.1],[-1.4,-7.05],[.6,-7.17],[2.25,-6.6],[2.95,-5.25],[2.8,-3.75],[2.07,-1.5],[2.02,2.1],[2.02,5.65],[1.47,6.6],[0,6.88]],
-    obstacle: null
-  },
-  {
-    name: 'Pebble Pass', par: 3, tee: [-.7, 5.05], cup: [.62,-5.35],
-    outline: [[-1.65,6.65],[-2.6,5.45],[-2.75,2.6],[-3.28,.0],[-3.12,-1.82],[-2.45,-3.6],[-2.25,-5.95],[-1.05,-7.1],[1.05,-7.18],[2.85,-6.45],[3.24,-4.95],[2.71,-2.55],[3.05,-.35],[3.16,1.5],[2.35,3.3],[2.02,5.65],[1.02,6.65],[-.3,6.95]],
-    obstacle: { a: [-.68,-.15], b: [.75,.22], r: .5 }
-  }
-];
+export const STEP = 1 / 240;
+export const SOUNDS = {rail: 1, cup: 2, recovery: 4};
+export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-function smoothBoundary(points) {
-  const ring = [];
-  for (let i=0; i<points.length; i++) {
-    const [a,b,c,d] = [-1,0,1,2].map(k => points[(i+k+points.length)%points.length]);
-    for (let j=0;j<8;j++) {
-      const t=j/8;
-      ring.push(b.map((v,k) => .5*((2*v)+(-a[k]+c[k])*t+
-        (2*a[k]-5*v+4*c[k]-d[k])*t*t+(-a[k]+3*v-3*c[k]+d[k])*t*t*t)));
-    }
-  }
-  return ring;
+const GRAVITY = 9.81;
+const RAIL_WIDTH = 0.25;
+const RAIL_HEIGHT = 0.21;
+
+function teeBall(h, player, count) {
+  const x = h.tee[0] + (count === 2 ? (player === 0 ? -.23 : .23) : 0);
+  const z = h.tee[1], y = surfaceAt(h,x,z).height + RADIUS;
+  return {x,y,z, vx:0,vy:0,vz:0, spin:0, phase:'ready', strokes:0, done:false,
+    sunk:false, last:null, lie:[x,y,z], elapsed:0, stillTime:0, grounded:true, recovered:false};
 }
-export const holes = layouts.map(h => ({...h, boundary: smoothBoundary(h.outline)}));
-export function teeBall(h, player, count) {
-  return { x:h.tee[0]+(count===2 ? (player ? .23 : -.23) : 0), z:h.tee[1],
-    vx:0, vz:0, spin:0, strokes:0, done:false, sunk:false };
+
+export function newRound(count, seed, course) {
+  return {count,seed,hole:0,serial:0,phase:'play',
+    balls:Array.from({length:count},(_,i)=>teeBall(course[0],i,count)),
+    scores:Array.from({length:count},()=>Array(HOLE_COUNT).fill(null))};
 }
-export function newRound(count) {
-  return {hole:0, turn:0, phase:'ready', serial:0, count,
-    balls:Array.from({length:count},(_,i)=>teeBall(holes[0],i,count)),
-    scores:Array.from({length:count},()=>[null,null]), last:null};
-}
-export function nextHole(s) {
-  if(s.phase!=='score' || s.hole!==0) return;
-  s.hole=1; s.turn=0; s.phase='ready'; s.serial++; s.last=null;
-  s.balls=s.balls.map((_,i)=>teeBall(holes[1],i,s.count));
-}
-export function strike(s, player, shot) {
-  if(s.phase!=='ready' || s.turn!==player || !shot ||
-    !['aim','face','path','speed'].every(k=>Number.isFinite(shot[k]))) return false;
-  const b=s.balls[player], face=clamp(shot.face,-.78,.78), path=clamp(shot.path,-.95,.95);
-  const speed=clamp(shot.speed,.35,9.5), angle=shot.aim+face*.76+path*.24;
-  b.vx=Math.sin(angle)*speed; b.vz=-Math.cos(angle)*speed;
-  b.spin=clamp((face-path)*speed*1.9,-10,10); b.strokes++;
-  s.last={aim:shot.aim,speed,face,path,spin:b.spin}; s.phase='rolling'; s.serial++;
+
+export function nextHole(s, course) {
+  if (s.phase !== 'score' || s.hole >= HOLE_COUNT-1) return false;
+  s.hole++;
+  s.balls = s.balls.map((_,i)=>teeBall(course[s.hole],i,s.count));
+  s.phase = 'play';
+  s.serial++;
   return true;
 }
-function bounce(b, a, c, radius) {
-  const dx=c[0]-a[0], dz=c[1]-a[1];
-  const t=clamp(((b.x-a[0])*dx+(b.z-a[1])*dz)/(dx*dx+dz*dz || 1),0,1);
-  const ox=b.x-a[0]-t*dx, oz=b.z-a[1]-t*dz, dist=Math.hypot(ox,oz);
-  if(dist>=radius || dist<1e-8) return false;
-  const nx=ox/dist, nz=oz/dist, normal=b.vx*nx+b.vz*nz;
-  b.x+=nx*(radius-dist); b.z+=nz*(radius-dist);
-  if(normal>=0) return false;
-  const tangent=(b.vx*(-nz)+b.vz*nx)*.91+b.spin*.032;
-  b.vx=-.74*normal*nx-tangent*nz; b.vz=-.74*normal*nz+tangent*nx;
-  b.spin*=.58; return true;
-}
-function endStroke(s,b,sunk) {
-  b.vx=b.vz=b.spin=0; b.sunk=sunk; b.done=sunk || b.strokes>=STROKE_LIMIT;
-  if(b.done) s.scores[s.turn][s.hole]=b.strokes;
+
+export function strike(s, player, shot, h) {
+  const b = s.balls[player];
+  if (s.phase !== 'play' || b?.phase !== 'ready' || !shot ||
+      !['aim','face','path','speed'].every(k=>Number.isFinite(shot[k]))) return false;
+  const face = clamp(shot.face,-.78,.78), path = clamp(shot.path,-.95,.95);
+  const speed = clamp(shot.speed,.35,9.5), angle = shot.aim + .76*face + .24*path;
+  const x = Math.sin(angle), z = -Math.cos(angle), ground = surfaceAt(h,b.x,b.z);
+  const y = ground.dx*x + ground.dz*z, scale = speed / Math.hypot(1,y);
+  b.lie = [b.x,b.y,b.z];
+  b.vx=x*scale; b.vy=y*scale; b.vz=z*scale;
+  b.spin=clamp((face-path)*speed*1.9,-10,10);
+  b.last={aim:shot.aim,speed,face,path,spin:b.spin};
+  b.phase='moving'; b.strokes++; b.elapsed=b.stillTime=0; b.recovered=false;
   s.serial++;
-  if(s.balls.every(p=>p.done)) { s.phase='score'; return; }
-  const other=(s.turn+1)%s.count;
-  if(!s.balls[other].done) s.turn=other;
-  s.phase='ready';
+  return true;
 }
-// Fixed 120 Hz integration keeps the ball inside even the rounded corner rails.
-export function step(s,dt) {
-  if(s.phase!=='rolling') return;
-  const h=holes[s.hole], b=s.balls[s.turn];
-  const speed=Math.hypot(b.vx,b.vz), next=Math.max(0,speed-(.88+.105*speed)*dt);
-  const angle=b.spin*.085*dt, cs=Math.cos(angle), sn=Math.sin(angle);
-  const k=speed>0?next/speed:0, vx=b.vx, vz=b.vz;
-  b.vx=(vx*cs-vz*sn)*k; b.vz=(vx*sn+vz*cs)*k; b.spin*=Math.exp(-1.35*dt);
-  b.x+=b.vx*dt; b.z+=b.vz*dt;
-  let impact=false;
-  for(let i=0;i<h.boundary.length;i++)
-    impact=bounce(b,h.boundary[i],h.boundary[(i+1)%h.boundary.length],RADIUS)||impact;
-  if(h.obstacle) impact=bounce(b,h.obstacle.a,h.obstacle.b,h.obstacle.r+RADIUS)||impact;
-  const dx=h.cup[0]-b.x, dz=h.cup[1]-b.z, dist=Math.hypot(dx,dz);
-  if(dist<CUP_RADIUS*.88 && (next<2.2 || (next<3.65 && dist<CUP_RADIUS*.54))) {
-    b.x=h.cup[0]; b.z=h.cup[1]; endStroke(s,b,true); return 'cup';
+
+export function acceptGuestShot(s, request, course) {
+  return s.count===2 && request.seed===s.seed && request.hole===s.hole &&
+    request.number===s.balls[1].strokes+1 && strike(s,1,request.shot,course[s.hole]);
+}
+
+function finish(s, player, sunk) {
+  const b = s.balls[player];
+  b.vx=b.vy=b.vz=b.spin=0;
+  b.sunk=sunk;
+  b.done=sunk || b.strokes>=STROKE_LIMIT;
+  b.phase=b.done?'done':'ready';
+  b.elapsed=0;
+  if (b.done) s.scores[player][s.hole]=b.strokes;
+  if (s.balls.every(ball=>ball.done)) s.phase='score';
+  s.serial++;
+}
+
+// Project the sphere out of a solid, then apply the impulse along its 3D normal.
+// Tangential velocity survives a grazing collision, including at the cup lip.
+function contact(b,nx,ny,nz,penetration,restitution) {
+  if (penetration < -1e-6) return false;
+  const push=Math.max(0,penetration);
+  b.x+=nx*push; b.y+=ny*push; b.z+=nz*push;
+  const approach=b.vx*nx+b.vy*ny+b.vz*nz;
+  if (approach<0) {
+    const impulse=-(1+(approach<-.55?restitution:0))*approach;
+    b.vx+=nx*impulse; b.vy+=ny*impulse; b.vz+=nz*impulse;
   }
-  if(dist<CUP_RADIUS+.07 && next<1.9) { b.vx+=dx*dt*8; b.vz+=dz*dt*8; }
-  if(next<.045) { endStroke(s,b,false); return 'stop'; }
-  return impact?'rail':undefined;
+  return true;
+}
+
+function closestOnSegment(x,z,a,c) {
+  const dx=c[0]-a[0], dz=c[1]-a[1];
+  const t=clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz || 1),0,1);
+  return [a[0]+dx*t,a[1]+dz*t];
+}
+
+function boundaryAt(b, ring) {
+  let inside=false, best=Infinity, qx=0, qz=0;
+  for (let i=0,j=ring.length-1;i<ring.length;j=i++) {
+    const a=ring[j], c=ring[i], dx=c[0]-a[0], dz=c[1]-a[1];
+    if ((a[1]>b.z)!==(c[1]>b.z) && b.x < a[0]+(b.z-a[1])*dx/dz) inside=!inside;
+    const t=clamp(((b.x-a[0])*dx+(b.z-a[1])*dz)/(dx*dx+dz*dz || 1),0,1);
+    const x=a[0]+t*dx, z=a[1]+t*dz, d2=(x-b.x)**2+(z-b.z)**2;
+    if (d2<best) {best=d2; qx=x; qz=z;}
+  }
+  return {inside,qx,qz,dist:Math.sqrt(best)};
+}
+
+// Finite-height rails and bumpers have side, top and top-edge contacts.
+// A sufficiently high airborne ball can clear them.
+function prism(b, horizontal, nx, nz, top, surface) {
+  const normalY=1/Math.hypot(1,surface.dx,surface.dz);
+  if (horizontal>RADIUS || b.y>top+RADIUS/normalY || b.y<top-1.1) return 0;
+  const y=(b.y-top)*normalY, side=Math.max(0,horizontal), up=Math.max(0,y);
+  const exterior=Math.hypot(side,up);
+  let ny, gap;
+  if (exterior>0) {
+    nx=nx*side-surface.dx*normalY*up; nz=nz*side-surface.dz*normalY*up; ny=normalY*up;
+    const norm=Math.hypot(nx,ny,nz)||1;
+    nx/=norm;nz/=norm;ny/=norm;gap=exterior;
+  } else if (y>horizontal) {
+    nx=-surface.dx*normalY;nz=-surface.dz*normalY;ny=normalY;gap=y;
+  } else {ny=0; gap=horizontal;}
+  const approach=b.vx*nx+b.vy*ny+b.vz*nz;
+  if (!contact(b,nx,ny,nz,RADIUS-gap,ny>.65?.23:.74)) return 0;
+  if (ny>.72) b.grounded=true;
+  if (approach<-.12 && ny<.65) {
+    const tangent=(-nz*b.vx+nx*b.vz);
+    const change=(b.spin*.03-tangent*.07);
+    b.vx-=nz*change; b.vz+=nx*change; b.spin*=.62;
+    return SOUNDS.rail;
+  }
+  return 0;
+}
+
+function groundContact(b, ground) {
+  const n=1/Math.hypot(1,ground.dx,ground.dz);
+  const hit=contact(b,-ground.dx*n,n,-ground.dz*n,
+    RADIUS-(b.y-ground.height)*n,.22);
+  if (hit && (b.vy-b.vx*ground.dx-b.vz*ground.dz)*n<.12) b.grounded=true;
+}
+
+function moveBall(s, player, h, dt) {
+  const b=s.balls[player];
+  const wasGrounded=b.grounded;
+  b.grounded=false; b.elapsed+=dt;
+  if (wasGrounded) {
+    const speed=Math.hypot(b.vx,b.vy,b.vz);
+    const drag=speed?Math.max(0,1-(.88+.105*speed)*dt/speed):0;
+    const yaw=b.spin*.085*dt, cs=Math.cos(yaw), sn=Math.sin(yaw), x=b.vx;
+    b.vx=(x*cs-b.vz*sn)*drag; b.vz=(x*sn+b.vz*cs)*drag; b.vy*=drag;
+    b.spin*=Math.exp(-1.35*dt);
+  }
+  b.vy-=GRAVITY*dt;
+  b.x+=b.vx*dt; b.y+=b.vy*dt; b.z+=b.vz*dt;
+  const edge=boundaryAt(b,h.boundary);
+  const cx=b.x-h.cup[0], cz=b.z-h.cup[1], radial=Math.hypot(cx,cz);
+  const outer=CUP_RADIUS+LIP_RADIUS;
+  const atCup=radial<outer;
+  let sound=0;
+  if (atCup) {
+    const top=surfaceAt(h,h.cup[0],h.cup[1]).height;
+    const y=b.y-top, ux=radial?cx/radial:1, uz=radial?cz/radial:0;
+    if (y>-LIP_RADIUS) {
+      // Quarter-torus joining horizontal turf to the vertical inner wall.
+      const dr=radial-outer, dy=y+LIP_RADIUS, d=Math.hypot(dr,dy)||1e-9;
+      const ny=dy/d;
+      if (contact(b,ux*dr/d,ny,uz*dr/d,RADIUS+LIP_RADIUS-d,.31)) b.grounded=ny>.35;
+    } else {
+      contact(b,-ux,0,-uz,radial+RADIUS-CUP_RADIUS,.38);
+      if (y<=-CUP_DEPTH+RADIUS) {
+        b.y=top-CUP_DEPTH+RADIUS;
+        finish(s,player,true);
+        return SOUNDS.cup;
+      }
+    }
+  } else if (edge.inside) groundContact(b,surfaceAt(h,b.x,b.z));
+
+  if (edge.dist < RADIUS+RAIL_WIDTH) {
+    const signed=edge.inside?edge.dist:-edge.dist;
+    const inner=signed>=-RAIL_WIDTH/2;
+    const normal=(edge.inside?1:-1)*(inner?1:-1)/(edge.dist||1e-9);
+    const g=surfaceAt(h,edge.qx,edge.qz);
+    sound|=prism(b,inner?signed:-RAIL_WIDTH-signed,(b.x-edge.qx)*normal,(b.z-edge.qz)*normal,g.height+RAIL_HEIGHT,g);
+  }
+  for (const o of h.obstacles) {
+    const [x,z]=closestOnSegment(b.x,b.z,o.a,o.b), dx=b.x-x, dz=b.z-z, d=Math.hypot(dx,dz);
+    if (d>o.r+RADIUS) continue;
+    const g=surfaceAt(h,b.x,b.z);
+    sound|=prism(b,d-o.r,d?dx/d:1,d?dz/d:0,g.height+o.height,g);
+  }
+  if (b.y < -2 || b.elapsed > 35 || (!edge.inside && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.04)) {
+    [b.x,b.y,b.z]=b.lie;
+    b.recovered=true; b.grounded=true; finish(s,player,false);
+    return sound|SOUNDS.recovery;
+  }
+  if (!atCup && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.038) {
+    // Allow a ball climbing a steep bank to roll back. A ball pinned against
+    // a downhill obstacle instead stays slow across many consecutive steps.
+    const ground=surfaceAt(h,b.x,b.z), grade=Math.hypot(ground.dx,ground.dz);
+    b.stillTime+=dt;
+    if (GRAVITY*grade/Math.hypot(1,grade)<1.05 || b.stillTime>.45) finish(s,player,false);
+  } else b.stillTime=0;
+  return sound;
+}
+
+export function step(s,h,dt=STEP) {
+  let sound=0;
+  for (let i=0;i<s.count;i++) {
+    if (s.balls[i].phase==='moving') sound|=moveBall(s,i,h,dt);
+  }
+  return sound;
 }
