@@ -10,9 +10,11 @@ A two-hole 3D mini-golf game for desktop browsers. Play solo or invite one frien
 2. Copy the invite link and send it to your friend. They open it and select **Join**. They can also enter the eight-character code on the same site.
 3. Keep both game tabs open. The host takes the first stroke. Players alternate until both finish each hole. The host opens the next hole and can start a rematch after the final scorecard.
 
-**GitHub Pages handles hosting. You can test online play without a Cloudflare account or your own backend.** The game contacts the free public PeerJS Cloud signaling service to introduce the two browsers. WebRTC carries the game data, and the host browser runs the shared simulation. The two balls can pass through each other so the other player’s ball never blocks a shot.
+GitHub Pages serves the game. Each player connects over secure WebSockets on port 443 to `itty.ws`. The hosted relay forwards room handshakes, putter movements, shots and scores between the two players. Keep the room code between you and your friend. The host browser runs the ball physics. [Itty Sockets](https://ittysockets.com/)
 
-Some corporate networks, VPNs and restrictive NATs prevent direct WebRTC connections. If a valid room keeps timing out, try a different network. Supporting relay-only connections requires a TURN provider. Add that provider’s ICE configuration in `js/network.js` and obtain any short-lived credentials at runtime. Keep permanent relay secrets out of a public repository. Room creation also depends on the signaling service being reachable. [PeerJS connectivity FAQ](https://peerjs.com/client/faq)
+If a join is interrupted, retry the same invite. An unconfirmed seat expires after ten seconds and the host keeps the same room code. After a round starts, a brief disconnect pauses play. Keep the tabs open while they reconnect. The guest can also refresh and rejoin from the same tab. The host holds the scorecard in memory, so refreshing the host starts a new session.
+
+If both players are using a saved tab from the old version, refresh both tabs and create a fresh invite. On a network that blocks secure WebSockets, allow `wss://itty.ws` or try another network.
 
 ## Make a putt
 
@@ -40,4 +42,4 @@ Open [the local game](http://127.0.0.1:8000/). Two browser windows on the same c
 - `js/course.js` defines the holes, score progression, fixed-step ball physics, spin, cup capture and collisions.
 - `js/world.js` renders the course, ocean, lighting, putter and cameras. `js/scenery.js` builds the curved tropical plants and resort props.
 - `js/app.js` handles mouse sampling, the interface, audio and round synchronization. `js/network.js` manages two-player rooms.
-- Three.js and PeerJS are vendored under their included licenses. Bricolage Grotesque and DM Sans are included under the SIL Open Font License. License files accompany the libraries and fonts.
+- Three.js is vendored under its included MIT license. Bricolage Grotesque and DM Sans are included under the SIL Open Font License.

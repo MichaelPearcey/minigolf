@@ -1,6 +1,6 @@
 import {World} from './world.js';
 import {holes,newRound,nextHole,strike,step,clamp,STROKE_LIMIT} from './course.js';
-import {Room,validCode} from './network.js';
+import {Room,validCode} from './network.js?rooms=2';
 
 const $=id=>document.getElementById(id), icon=name=>'<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 const canvas=$('world'),dialog=$('modal'),content=$('modal-content'),keys=new Set();
@@ -116,18 +116,34 @@ function onlineModal(prefill='',problem=''){
 }
 $('online').onclick=()=>onlineModal();
 function connect(code){
-  openModal('room',eyebrow('ONLINE ROOM')+'<h2>'+(code?'Joining room…':'Opening room…')+'</h2><p>Connecting to the room service.</p>');
+  openModal('room',eyebrow('ONLINE ROOM')+'<h2>'+(code?'Joining room…':'Opening room…')+'</h2><p class="sub-status" role="status">Connecting to the room relay…</p>');
   room.open(code);
 }
 function broadcast(type='state'){if(mode==='online'&&role===0)room.send({type,state});}
 const room=new Room({
   waiting(code){
     openModal('room',eyebrow('ROOM OPEN')+'<h2>Invite your friend.</h2><p>Share the link or room code. The round starts when your friend joins.</p><div class="room-code">'+code+'</div><div class="link-field"><label for="invite-link">Invite link</label><input id="invite-link" readonly></div><button id="copy-invite" class="button primary">'+icon('copy')+'Copy invite link</button><p class="sub-status" role="status">Waiting for a second player…</p>');
-    const url=new URL(location.href);url.hash='room='+code;$('invite-link').value=url.href;
+    const url=new URL(location.href);url.searchParams.set('rooms','2');url.hash='room='+code;$('invite-link').value=url.href;
     if(['localhost','127.0.0.1','[::1]'].includes(location.hostname))content.querySelector('.sub-status').textContent='Local test room. For a friend on another computer, create the room from your published site.';
     $('copy-invite').onclick=async()=>{try{await navigator.clipboard.writeText(url.href);$('copy-invite').textContent='Link copied';}catch{$('invite-link').select();$('copy-invite').textContent='Press Ctrl+C to copy';}};
   },
-  connected(id){if(id===0){startRound(2,0);broadcast('reset');}else{awaitingState=true;}},
+  progress(note){
+    const status=content.querySelector('.sub-status');
+    if(status)status.textContent=note;
+  },
+  paused(note){
+    openModal('reconnecting',eyebrow('ONLINE ROOM')+'<h2>Round paused.</h2><p class="sub-status" role="status"></p><button class="button secondary" id="back-home">Leave round</button>',false);
+    content.querySelector('.sub-status').textContent=note;
+    $('back-home').onclick=clubhouse;
+  },
+  connected(id,resuming){
+    if(id===1){awaitingState=true;return;}
+    if(resuming && state){
+      if(modalKind==='reconnecting')closeModal(true);
+      if(state.phase==='score')roundScore();
+    }else startRound(2,0);
+    broadcast('reset');
+  },
   message(d){
     if(d.type==='stance'){
       if(state?.phase==='ready' && state.turn!==role && d.serial===state.serial &&
@@ -150,8 +166,8 @@ const room=new Room({
     if(was==='rolling'&&state.phase!=='rolling'&&state.balls.some(b=>b.sunk))tone(660,.12);
     syncUI();
   },
-  error(msg){awaitingState=false;if(state && mode==='online'){openModal('disconnected',eyebrow('CONNECTION CLOSED')+'<h2>Room closed.</h2><p id="net-error"></p><button class="button primary" id="back-home">Back to clubhouse</button>',false);$('net-error').textContent=msg;$('back-home').onclick=clubhouse;}
-    else onlineModal('',msg);}
+  error(msg,retryCode){awaitingState=false;if(state && mode==='online'){openModal('disconnected',eyebrow('CONNECTION CLOSED')+'<h2>Room closed.</h2><p id="net-error"></p><button class="button primary" id="back-home">Back to clubhouse</button>',false);$('net-error').textContent=msg;$('back-home').onclick=clubhouse;}
+    else onlineModal(retryCode,msg);}
 });
 function validSnapshot(s){
   return s && s.count===2 && [0,1].includes(s.hole)&&[0,1].includes(s.turn)&&['ready','rolling','score'].includes(s.phase)&&Number.isSafeInteger(s.serial)
