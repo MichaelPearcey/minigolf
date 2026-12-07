@@ -38,3 +38,4 @@ dialog{padding:0;border:1px solid #8a9f8e;background:var(--cream);color:var(--in
 .camera-buttons{flex-wrap:wrap}.camera-buttons [aria-pressed="true"]{background:#dcecc8}
 @media(pointer:coarse){.camera-mouse{display:none}.camera-touch{display:inline}#inspection-tools .camera-touch{display:block}}
 @media(max-width:699px){.playing.overview #inspection-tools{flex-wrap:wrap;padding:12px 16px;gap:8px}.camera-buttons .button{min-height:32px}#inspection-tools p{font-size:.76rem}}
+#route-tip{font-size:.76rem;color:#21645a;margin-top:4px;font-weight:700}

@@ -1,6 +1,6 @@
 // Itty Sockets delivers ordered WebSocket messages and assigns each socket a uid.
 // Only the join handshake is about membership. Game packets go to one player.
-const RELAY = 'wss://itty.ws/c/palm-putt-cove-v4-';
+const RELAY = 'wss://itty.ws/c/palm-putt-cove-v5-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RESERVE_MS = 10000;
 export const validCode = code => /^[A-HJ-NP-Z2-9]{8}$/.test(code);

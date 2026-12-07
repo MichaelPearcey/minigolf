@@ -1,6 +1,6 @@
 import * as T from '../vendor/three.module.js';
-import {rampLip,surfaceAt} from './layouts.js?v=4';
-import {moverPose,TUBE_WALL} from './hazards.js?v=4';
+import {rampLip,surfaceAt} from './layouts.js?v=5';
+import {moverPose,TUBE_WALL} from './hazards.js?v=5';
 
 const TAU=Math.PI*2, UP=new T.Vector3(0,1,0);
 const colors=Object.fromEntries(Object.entries({

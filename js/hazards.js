@@ -1,6 +1,13 @@
 // Motion is evaluated from the host's hole clock, including between swings.
 export function moverPose(m,time) {
   const phase=m.phase+time*m.rate;
+  if(m.mode==='swing'){
+    return {x:m.x,z:m.z,angle:m.angle+m.amplitude*Math.sin(phase),vx:0,vz:0,omega:m.amplitude*m.rate*Math.cos(phase)};
+  }
+  if(m.mode==='orbit'){
+    const dx=m.amplitude*Math.cos(phase),dz=m.amplitude*Math.sin(phase);
+    return {x:m.x+dx,z:m.z+dz,angle:m.angle+phase,vx:-dz*m.rate,vz:dx*m.rate,omega:m.rate};
+  }
   if(m.mode==='spin'){
     return {x:m.x,z:m.z,angle:m.angle+phase,vx:0,vz:0,omega:m.rate};
   }
@@ -11,6 +18,31 @@ export function moverPose(m,time) {
 
 const tubeSegments=new WeakMap();
 export const TUBE_WALL=.045;
+export const channelAt=(h,z)=>(h.crossings||[]).find(c=>z<c.nearZ && z>c.farZ);
+
+// Clip at the two coasts of each channel. These rings feed both the 3D turf
+// and the course guide, so neither draws a connecting strip across the water.
+function clipCoast(ring,z,keepHigher){
+  const result=[];
+  for(let i=0;i<ring.length;i++){
+    const a=ring[(i+ring.length-1)%ring.length],b=ring[i];
+    const insideA=keepHigher?a[1]>=z:a[1]<=z,insideB=keepHigher?b[1]>=z:b[1]<=z;
+    if(insideA!==insideB && a[1]!==z && b[1]!==z){
+      const t=(z-a[1])/(b[1]-a[1]);
+      result.push([a[0]+t*(b[0]-a[0]),z]);
+    }
+    if(insideB)result.push(b);
+  }
+  return result;
+}
+export function deckRings(h){
+  const decks=[];let remaining=h.boundary;
+  for(const c of h.crossings||[]){
+    decks.push(clipCoast(remaining,c.nearZ,true));
+    remaining=clipCoast(remaining,c.farZ,false);
+  }
+  return [...decks,remaining];
+}
 
 export const POOL_DEPTH=.28;
 const poolCorner=g=>Math.min(.18,g.width*.25,(g.end-g.start)*.25);

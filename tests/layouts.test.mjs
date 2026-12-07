@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateClassicCourse,generateCourse,HOLE_COUNT,rampLip,rampSurface,surfaceAt} from '../js/layouts.js';
+import {generateClassicCourse,generateAdventureCourse,generateCourse,
+  HOLE_COUNT,rampLip,rampSurface,surfaceAt} from '../js/layouts.js';
 import {newRound,RADIUS,STEP,step,strike} from '../js/course.js';
+import {deckRings,channelAt} from '../js/hazards.js';
 
 function distance2(x,z,a,b) {
   const dx=b[0]-a[0], dz=b[1]-a[1];
@@ -20,20 +22,28 @@ function obstructions(h) {
   const shapes=[...h.obstacles];
   for(const r of h.ramps)shapes.push({a:rampPoint(r,0),b:rampPoint(r,r.jumpGap?.end??r.length),r:r.width/2});
   for(const m of h.movers) {
-    const p=[m.x,m.z], radius=m.mode==='spin'?m.half:Math.hypot(m.half,m.amplitude);
+    const p=[m.x,m.z];
+    let radius=m.half;
+    if(m.mode==='slide')radius=Math.hypot(m.half,m.amplitude);
+    if(m.mode==='orbit')radius=m.half+m.amplitude;
     shapes.push({a:p,b:p,r:radius+m.r});
   }
   for(const tube of h.tubes)for(let i=1;i<tube.points.length;i++) {
     const a=tube.points[i-1], b=tube.points[i];
     shapes.push({a:[a[0],a[2]],b:[b[0],b[2]],r:tube.radius+.10});
   }
+  for(const d of h.devices??[]) {
+    const dx=d.kind==='belt'?Math.sin(d.angle)*d.length/2:0;
+    const dz=d.kind==='belt'?-Math.cos(d.angle)*d.length/2:0;
+    shapes.push({a:[d.x-dx,d.z-dz],b:[d.x+dx,d.z+dz],r:d.r});
+  }
   return shapes;
 }
 
 // Search with a ball-sized clearance. A four-way search deliberately cannot
 // jump diagonally across a bumper corner in a narrow passage.
-function hasRoute(h) {
-  const spacing=.16, clearance=.163, clearance2=clearance**2;
+function hasRoute(h,spacing=.16) {
+  const clearance=.163, clearance2=clearance**2;
   const xs=h.boundary.map(p=>p[0]), zs=h.boundary.map(p=>p[1]);
   const xmin=Math.min(...xs), zmin=Math.min(...zs);
   const cols=Math.ceil((Math.max(...xs)-xmin)/spacing)+3;
@@ -76,12 +86,12 @@ function hasRoute(h) {
 }
 
 test('course seeds reproduce every detail and change all 18 geometries',()=>{
-  const first=generateCourse(0x1eafcafe), same=generateCourse(0x1eafcafe);
+  const first=generateAdventureCourse(0x1eafcafe), same=generateAdventureCourse(0x1eafcafe);
   assert.deepEqual(first,same);
   assert.equal(first.length,HOLE_COUNT);
   assert.equal(new Set(first.map(h=>h.name)).size,18);
   assert.equal(new Set(first.map(h=>JSON.stringify(h.boundary))).size,18);
-  const next=generateCourse(0x1eafcaff);
+  const next=generateAdventureCourse(0x1eafcaff);
   first.forEach((h,i)=>assert.notDeepEqual(h.boundary,next[i].boundary));
   assert.deepEqual(first[0].obstacles,[]);
   assert.deepEqual(first[0].terrain,[]);
@@ -93,7 +103,7 @@ test('seeded fairways have dry phase-independent bypasses, level pads and positi
   const seeds=Array.from({length:64},(_,i)=>Math.imul(i,0x9e3779b9)>>>0);
   // These two seeds require wider lanes to accommodate their original feature pairs.
   for(const seed of [...seeds,3586021836,1547653054]) {
-    for(const h of generateCourse(seed)) {
+    for(const h of generateAdventureCourse(seed)) {
       const id=`${seed} · ${h.name}`;
       assert.ok(hasRoute(h),id);
       let area=0;
@@ -118,7 +128,7 @@ test('seeded fairways have dry phase-independent bypasses, level pads and positi
 test('the terrain derivatives agree with the rendered elevation',()=>{
   const e=.00001;
   let peak=0;
-  for(const h of generateCourse(824321))for(let x=-7;x<7;x+=.43)for(let z=-16;z<16;z+=.39) {
+  for(const h of generateAdventureCourse(824321))for(let x=-7;x<7;x+=.43)for(let z=-16;z<16;z+=.39) {
     const {height,dx,dz}=surfaceAt(h,x,z);
     peak=Math.max(peak,height);
     assert.ok(height>=0 && height<4);
@@ -137,7 +147,8 @@ test('old saved rounds keep their original seeded hole names and pars',()=>{
     ['Sunrise Strand',3],['Harbour Gate',3],['Lighthouse Key',3],['Seagrass Weave',4],
     ['Needle Cay',3],['Mangrove Bend',3]
   ]);
-  const latest=generateCourse(0x1eafcafe);
+  const latest=generateAdventureCourse(0x1eafcafe);
+  assert.deepEqual(latest.map(h=>h.par),[2,3,3,4,4,4,4,4,4,5,4,5,4,5,4,5,5,5]);
   assert.deepEqual(latest.map(h=>h.name),old.map(h=>h.name));
   assert.deepEqual(latest[0],{...old[0],ramps:[],movers:[],tubes:[]});
 });
@@ -145,7 +156,7 @@ test('old saved rounds keep their original seeded hole names and pars',()=>{
 test('each nine mixes all mechanisms and the back nine gains length and elevation',()=>{
   const gapSlots=new Set(), tubeSlots=new Set();
   for(let i=0;i<128;i++) {
-    const course=generateCourse(Math.imul(i,0xa2b32c9d)>>>0);
+    const course=generateAdventureCourse(Math.imul(i,0xa2b32c9d)>>>0);
     gapSlots.add(course.findIndex(h=>h.ramps.some(r=>r.jumpGap)));
     tubeSlots.add(course.findIndex(h=>h.tubes.length));
     for(const nine of [course.slice(0,9),course.slice(9)]) {
@@ -167,7 +178,7 @@ test('each nine mixes all mechanisms and the back nine gains length and elevatio
 });
 
 test('curved tubes have level open mouths and a continuous downhill interior',()=>{
-  for(let i=0;i<32;i++)for(const h of generateCourse(Math.imul(i,0x139ca583)>>>0))for(const tube of h.tubes) {
+  for(let i=0;i<32;i++)for(const h of generateAdventureCourse(Math.imul(i,0x139ca583)>>>0))for(const tube of h.tubes) {
     const {points,radius}=tube, first=points[0], last=points.at(-1);
     assert.ok(radius>=.48 && radius<=.70);
     assert.ok(first[1]-last[1]>.25);
@@ -194,7 +205,7 @@ test('curved tubes have level open mouths and a continuous downhill interior',()
 });
 
 test('water-jump pits and their landing zones have flat, clear turf',()=>{
-  for(let i=0;i<48;i++)for(const h of generateCourse(Math.imul(i,0x69253aab)>>>0))for(const r of h.ramps) {
+  for(let i=0;i<48;i++)for(const h of generateAdventureCourse(Math.imul(i,0x69253aab)>>>0))for(const r of h.ramps) {
     if(!r.jumpGap)continue;
     assert.match(h.description,/Water jump/);
     const {start,end,width}=r.jumpGap;
@@ -210,7 +221,7 @@ test('water-jump pits and their landing zones have flat, clear turf',()=>{
 });
 
 test('a struck ball climbs generated ramps and clears their landing line in flight',()=>{
-  for(let i=0;i<8;i++)for(const h of generateCourse(i*49871))for(const r of h.ramps) {
+  for(let i=0;i<8;i++)for(const h of generateAdventureCourse(i*49871))for(const r of h.ramps) {
     const lip=rampLip(r);
     assert.ok(Math.abs(rampSurface(r,...rampPoint(r,lip)).height-r.rise)<1e-8);
     assert.equal(rampSurface(r,...rampPoint(r,lip,r.width*.6)).height,0);
@@ -227,5 +238,112 @@ test('a struck ball climbs generated ramps and clears their landing line in flig
       break;
     }
     assert.ok(cleared,`Jump on ${i}: ${h.name}`);
+  }
+});
+
+test('expedition rounds have a progressive seeded itinerary with every stunt in each nine',()=>{
+  const first=generateCourse(42), different=generateCourse(43);
+  assert.deepEqual(first,generateCourse(42));
+  first.forEach((h,i)=>assert.notDeepEqual(h.boundary,different[i].boundary));
+  for(let i=0;i<96;i++) {
+    const seed=Math.imul(i,0x85ac312d)>>>0, course=generateCourse(seed), opening=course[0];
+    assert.equal(course.length,18);
+    assert.equal(new Set(course.map(h=>h.name)).size,18);
+    assert.deepEqual(opening.boundary,generateClassicCourse(seed,1)[0].boundary);
+    assert.ok(!opening.devices.length && !opening.movers.length && !opening.crossings.length);
+    assert.equal(course[1].crossings.length,1);
+    assert.ok(course.filter(h=>h.crossings.length).length>=10);
+    assert.ok(course.filter(h=>h.crossings.length===2).length>=3);
+    for(const nine of [course.slice(0,9),course.slice(9)]) {
+      assert.deepEqual(new Set(nine.map(h=>h.theme)),new Set(['harbor','ruins','volcano']));
+      assert.deepEqual(new Set(nine.flatMap(h=>h.movers.map(m=>m.mode))),new Set(['spin','slide','swing','orbit']));
+      assert.deepEqual(new Set(nine.flatMap(h=>h.devices.map(d=>d.kind))),new Set(['belt','geyser','portal']));
+      assert.ok(nine.some(h=>h.tubes.length));
+      assert.ok(nine.some(h=>h.ramps.some(r=>r.jumpGap)));
+      assert.ok(nine.some(h=>h.ramps.some((r,j)=>j>=h.crossings.length && !r.jumpGap)));
+    }
+    for(const h of course.slice(1)) {
+      const id=`${seed} ${h.name}`, length=h.tee[1]-h.cup[1];
+      assert.ok(length>=30 && length<=65,id);
+      assert.ok(h.par>=3 && h.par<=7,id);
+      assert.ok(h.obstacles.length>=5 && h.movers.length && h.devices.length,id);
+      for(const kind of ['drum','bollard','totem']) {
+        const post=h.obstacles.find(o=>o.kind===kind);
+        assert.ok(post,id);assert.deepEqual(post.a,post.b,id);
+      }
+      for(const d of h.devices.filter(d=>d.kind==='portal')) {
+        const exits=h.devices.filter(e=>e!==d && e.pair===d.pair && e.kind==='portal');
+        assert.equal(exits.length,1,id);
+        const terrace=z=>h.crossings.filter(c=>z<=c.farZ).length;
+        assert.equal(terrace(exits[0].z),terrace(d.z),id);
+        assert.ok(Math.hypot(d.x-exits[0].x,d.z-exits[0].z)>=5.29,id);
+      }
+      for(const tube of h.tubes)for(const p of [tube.points[0],tube.points.at(-1)])
+        assert.ok(Math.abs(p[1]-tube.radius-surfaceAt(h,p[0],p[2]).height)<1e-7,id);
+    }
+  }
+});
+
+test('each terrace has an independent ground route from its landing to the next stage or cup',()=>{
+  for(let i=0;i<20;i++)for(const h of generateCourse(Math.imul(i,0x75c31b19)>>>0)) {
+    const rings=deckRings(h);
+    assert.equal(rings.length,h.crossings.length+1);
+    const dry={...h,ramps:h.ramps.filter((r,j)=>!h.crossings.some(c=>c.rampIndex===j))};
+    for(let j=0;j<rings.length;j++) {
+      const tee=j?h.crossings[j-1].landing:h.tee;
+      const cup=j<h.crossings.length?h.crossings[j].staging:h.cup;
+      assert.ok(hasRoute({...dry,boundary:rings[j],tee,cup},.28),`${i} ${h.name} deck ${j}`);
+    }
+    let level=0;
+    for(const c of h.crossings) {
+      const r=h.ramps[c.rampIndex], others=obstructions({...h,ramps:h.ramps.filter(other=>other!==r)});
+      assert.ok(c.nearZ-c.farZ>=1.1 && c.nearZ-c.farZ<=2.1);
+      assert.ok(c.rise>=.5 && c.rise<=1.35);
+      assert.equal(r.angle,0);
+      assert.ok(Math.abs(r.z-rampLip(r)-c.nearZ)<1e-9);
+      assert.ok(c.staging[1]-r.z>=1.25);
+      for(const [x,z] of [c.staging,[r.x,r.z],c.landing]) {
+        const expected=z<=c.farZ?level+c.rise:level;
+        assert.deepEqual(surfaceAt(h,x,z),{height:expected,dx:0,dz:0});
+      }
+      for(let z=c.staging[1]+.2;z>=c.farZ-4.5;z-=.54)for(const offset of [-.96,0,.96]) {
+        const x=r.x+offset;
+        assert.ok(others.every(o=>distance2(x,z,o.a,o.b)>(o.r+.17)**2));
+        assert.ok(h.boundary.every((a,k)=>distance2(x,z,a,h.boundary[(k+1)%h.boundary.length])>.4**2));
+      }
+      assert.equal(channelAt(h,(c.farZ+c.nearZ)/2),c);
+      level+=c.rise;
+    }
+    for(const [x,z] of [h.tee,h.cup])for(const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      assert.deepEqual(surfaceAt(h,x+dx,z+dz),{height:z===h.tee[1]?0:level,dx:0,dz:0});
+    }
+  }
+});
+
+function tryCrossing(h,c,point,aim,speed) {
+  const s=newRound(1,0,[h]), b=s.balls[0], [x,z]=point;
+  Object.assign(b,{x,z,y:surfaceAt(h,x,z).height+RADIUS});
+  assert.ok(strike(s,0,{aim,speed,face:0,path:0},h));
+  let airborne=false;
+  for(let k=0;k<1300 && b.phase==='moving';k++) {
+    step(s,h);
+    if(b.z<c.nearZ && b.z>c.farZ && !b.grounded)airborne=true;
+    if(b.z<c.farZ-.28 && b.grounded)return {landed:true,airborne,b};
+  }
+  return {landed:false,airborne,b};
+}
+
+test('physical shots land on every raised deck over a power window, and short putts fail',()=>{
+  for(let i=0;i<16;i++)for(const h of generateCourse(i*927731))for(const c of h.crossings) {
+    for(const [speed,aim,offset] of [[8.65,.022,.15],[9.30,-.027,-.2]]) {
+      const point=[c.staging[0]+offset,c.staging[1]], result=tryCrossing(h,c,point,aim,speed);
+      assert.ok(result.landed && result.airborne,`${i} ${h.name} with ${speed} m/s`);
+    }
+    assert.equal(tryCrossing(h,c,c.staging,0,6).landed,false);
+    const r=h.ramps[c.rampIndex], edge=[r.x+r.width*.5+.45,c.nearZ+.67];
+    const weak=tryCrossing(h,c,edge,0,2.5);
+    assert.equal(weak.landed,false);
+    assert.equal(weak.b.recovered,'water');
+    assert.deepEqual([weak.b.x,weak.b.z],edge);
   }
 });
