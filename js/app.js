@@ -2,7 +2,7 @@ import {World} from './world.js?v=5';
 import {newRound,nextHole,strike,acceptGuestShot,step,clamp,STROKE_LIMIT,STEP,SOUNDS} from './course.js?v=5';
 import {HOLE_COUNT,generateCourse,generateAdventureCourse,generateClassicCourse} from './layouts.js?v=5';
 import {deckRings} from './hazards.js?v=5';
-import {Room,validCode} from './network.js?rooms=5';
+import {Room,validCode} from './network.js?rooms=5.1';
 import {installInspection} from './inspection.js?v=5';
 
 const $=id=>document.getElementById(id), icon=name=>'<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
@@ -201,6 +201,7 @@ function connect(code){
 }
 function broadcast(type='state',ack){if(mode==='online'&&role===0)room.send({type,state,ack});}
 const room=new Room({
+  resync(){broadcast('reset');},
   waiting(code){
     openModal('room',eyebrow('ROOM OPEN')+'<h2>Invite your friend.</h2><p>Share the link or room code. The round starts when your friend joins.</p><div class="room-code">'+code+'</div><div class="link-field"><label for="invite-link">Invite link</label><input id="invite-link" readonly></div><button id="copy-invite" class="button primary">'+icon('copy')+'Copy invite link</button><p class="sub-status" role="status">Waiting for a second player…</p>');
     const url=new URL(location.href);url.searchParams.set('rooms','5');url.hash='room='+code;$('invite-link').value=url.href;
@@ -233,6 +234,7 @@ const room=new Room({
       }
       return;
     }
+    if(role===0 && mode==='online' && d.type==='sync-request'){broadcast('reset');return;}
     if(role===0 && mode==='online' && d.type==='shot'){
       const ack={seed:d.seed,hole:d.hole,number:d.number};
       if(acceptGuestShot(state,d,holes)){syncUI();tone(735,.065,.045);}
@@ -240,9 +242,18 @@ const room=new Room({
       return;
     }
     if((role!==1&&!awaitingState)||!['state','reset'].includes(d.type)||!validSnapshot(d.state))return;
-    const incoming=d.state,reset=awaitingState||d.type==='reset'||!state;
-    if(!reset && (incoming.seed!==state.seed || incoming.serial<state.serial))return;
-    if(reset)startRound(2,1,incoming.seed);
+    const incoming=d.state,newCourse=!state||incoming.seed!==state.seed;
+    if(newCourse){
+      if(!awaitingState && d.type!=='reset')return;
+      startRound(2,1,incoming.seed);
+    }else{
+      if(incoming.serial<state.serial)return;
+      if(awaitingState){
+        awaitingState=false;pendingShot=null;remoteBalls=null;stanceKey='';
+        if(modalKind==='reconnecting')closeModal(true);
+        if(incoming.phase==='score')scoreShown='';
+      }
+    }
     const was=state.balls[1].phase,changing=state.hole!==incoming.hole;
     if(state.balls[1].warps!==incoming.balls[1].warps)world.snap=true;
     state=incoming;snapshotAt=performance.now();
@@ -406,6 +417,9 @@ canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('los
 function frame(now){
   const elapsed=Math.max(0,(now-clock)/1000),dt=Math.min(.08,elapsed);clock=now;
   if(feedbackTime&&now>feedbackTime){$('feedback').textContent='';feedbackTime=0;}
+  if(awaitingState&&room.active&&now-networkTime>1600){
+    room.send({type:'sync-request'});networkTime=now;
+  }
   const rolling=state?.balls.some(b=>b.phase==='moving');
   if(state?.phase==='play' && role===0 && (rolling||holes[state.hole].movers?.length) && (mode==='solo'||room.active)){
     const oldSerial=state.serial;let events=0;

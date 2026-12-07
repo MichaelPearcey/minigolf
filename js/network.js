@@ -62,6 +62,15 @@ export class Room {
 
   receive(event) {
     if (event.type === 'error') {
+      // A snapshot can be in flight when its recipient disconnects. The
+      // relay reports that individual send after announcing the leave.
+      const departed=/^User (\S+) not found\.$/i.exec(event.message||'');
+      if (this.registered && departed) {
+        const uid=departed[1];
+        if (this.candidate?.uid===uid) this.releaseCandidate();
+        if (this.partner===uid) this.lostPartner();
+        return;
+      }
       if (this.registered && this.host && !this.started) {
         this.releaseCandidate();
         return;
@@ -87,7 +96,7 @@ export class Room {
             'The host did not answer. Check that both players have refreshed the game and that the room code is current.'
           ), 16000);
           if (otherHost) this.requestSeat(otherHost.uid);
-          else this.events.progress('Waiting for the host to open this room…');
+          else {this.events.progress('Waiting for the host to open this room…');this.rediscoverHost();}
         }
       } else if (!this.host && !this.active && event.alias === 'host') {
         this.requestSeat(event.uid);
@@ -132,15 +141,30 @@ export class Room {
   requestSeat(uid) {
     this.partner = uid;
     this.events.progress('Host found. Joining your seat…');
-    this.transmit({op:'knock', ticket:this.ticket}, uid);
+    clearTimeout(this.seatTimer);
+    const knock = () => {
+      if (this.active || this.partner !== uid) return;
+      this.transmit({op:'knock', ticket:this.ticket}, uid);
+      this.seatTimer = setTimeout(knock, 1800);
+    };
+    knock();
   }
 
   offerSeat(uid, ticket) {
     if (typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/i.test(ticket)) return;
-    if (this.active || (this.ticket && ticket !== this.ticket) || (this.candidate && this.candidate.uid !== uid)) {
+    if ((this.ticket && ticket !== this.ticket) || (this.candidate && this.candidate.ticket !== ticket)) {
       this.transmit({op:'full'}, uid);
       return;
     }
+    if (this.active && uid === this.partner) {
+      this.transmit({op:'start'}, uid);
+      this.events.resync?.();
+      return;
+    }
+    // The relay can announce the replacement socket before retiring its old
+    // uid. Only the holder of this seat's original ticket may hand it over.
+    if (this.active) this.lostPartner();
+    if (this.candidate && this.candidate.uid !== uid) this.releaseCandidate(false);
     if (!this.candidate) {
       this.candidate = {uid, ticket};
       this.reserveTimer = setTimeout(() => this.releaseCandidate(), RESERVE_MS);
@@ -157,16 +181,27 @@ export class Room {
 
   begin() {
     clearTimeout(this.joinTimer);
+    clearTimeout(this.seatTimer);
     const resuming = this.started;
     this.active = this.started = true;
     this.events.connected(this.host ? 0 : 1, resuming);
   }
 
   lostPartner() {
+    clearTimeout(this.seatTimer);
     this.partner = null;
     this.active = false;
     if (this.started) this.events.paused('Waiting for your friend to reconnect. Keep this tab open to resume the round.');
     else this.events.progress('Waiting for the host to reconnect…');
+    this.rediscoverHost();
+  }
+
+  rediscoverHost() {
+    if (this.host || !this.started) return;
+    clearTimeout(this.seatTimer);
+    this.seatTimer=setTimeout(()=>{
+      if (!this.active && !this.partner && this.socket) this.lostSocket(this.socket);
+    },6000);
   }
 
   lostSocket(ws) {
@@ -174,6 +209,7 @@ export class Room {
     ws.close();
     clearTimeout(this.connectTimer);
     clearTimeout(this.joinTimer);
+    clearTimeout(this.seatTimer);
     this.releaseCandidate(false);
     this.partner = null;
     this.active = false;
@@ -209,6 +245,7 @@ export class Room {
     this.transmit({op:'bye'}, this.partner || this.candidate?.uid);
     clearTimeout(this.connectTimer);
     clearTimeout(this.joinTimer);
+    clearTimeout(this.seatTimer);
     clearTimeout(this.retryTimer);
     this.releaseCandidate(false);
     const ws = this.socket;
