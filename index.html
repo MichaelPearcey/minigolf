@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#faf9ef">
   <title>Palm Putt · Coconut Cove</title>
   <link rel="icon" href="assets/flag.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
   <link rel="preload" href="assets/display.ttf" as="font" type="font/ttf" crossorigin>
-  <script type="module" src="js/app.js?v=5.1"></script>
+  <script type="module" src="js/app.js?v=6"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -30,7 +30,7 @@
   </svg>
   <header class="topbar">
     <button id="brand" class="brand" aria-label="Palm Putt clubhouse"><img src="assets/flag.svg" alt="" width="42" height="42">Palm Putt<span class="brand-dot">.</span></button>
-    <nav aria-label="Main navigation"><button class="nav-link active" id="nav-play">Clubhouse</button><button class="nav-link" id="score-open">Scorecard</button></nav>
+    <nav aria-label="Main navigation"><button class="nav-link active" id="nav-play">Clubhouse</button><button class="nav-link" id="score-open" title="Scorecard (Tab)">Scorecard</button></nav>
     <div class="tools"><button id="sound" class="icon-button" aria-label="Turn sound on" title="Turn sound on"><svg><use href="#i-muted"/></svg></button><button id="help-open" class="help-button"><svg><use href="#i-help"/></svg><span>How to play</span></button></div>
   </header>
   <main>
@@ -50,7 +50,7 @@
       <div id="game-hud" hidden>
         <section class="hole-hud glass"><div class="eyebrow" id="hole-index"></div><h2 id="hole-title"></h2><div id="range"></div><div id="route-tip" hidden></div><div id="friend-status" hidden></div></section>
         <div id="status" class="turn glass" role="status"></div>
-        <button id="view" class="view-button glass"><svg><use href="#i-orbit"/></svg><span>Course view</span></button>
+        <div id="capture-hint" class="glass"></div>
         <div id="feedback" role="status"></div>
       </div>
       <div id="graphics-error" hidden><h2>3D graphics unavailable</h2><p>Enable hardware acceleration in your browser, then reload the course.</p></div>
@@ -62,14 +62,10 @@
         <button class="hole-card"><canvas class="map-thumb" width="160" height="112" aria-hidden="true"></canvas><span class="card-info"><span class="card-num"></span><strong></strong><span class="card-sub"></span></span><span class="view-dot"></span></button>
       </div>
     </section>
-    <section id="inspection-tools" aria-label="Course camera controls">
-      <div><strong id="inspect-feature">Course view</strong><p class="camera-mouse">Drag to orbit and tilt · Shift-drag to pan · Scroll to zoom</p><p class="camera-touch">Drag to orbit and tilt · Use two fingers to pan and pinch to zoom</p></div>
-      <div class="camera-buttons"><button id="contours" class="button secondary" aria-pressed="true" title="Show elevation contours every 25 cm">Contours · 25 cm</button><button id="focus-ball" class="button secondary">Find my ball</button><button id="fit-hole" class="button secondary">Fit hole</button></div>
-    </section>
     <section id="stroke-bar" hidden aria-label="Swing controls">
-      <div class="swing-block"><div class="eyebrow"><span class="tiny-line"></span>PUTTING STANCE</div><strong id="instruction">Hold, draw right, swing left</strong><small id="stroke-hint">Cross your starting point to strike.</small></div>
+      <div class="swing-block"><div class="eyebrow"><span class="tiny-line"></span>PUTTING STANCE</div><strong id="instruction">Draw down · swing up</strong><small id="stroke-hint">Hold left button to putt · A / D to aim</small></div>
       <div class="control-block"><span class="card-num">AIM</span><div class="aim-controls"><button id="aim-left" aria-label="Aim left"><svg><use href="#i-left"/></svg></button><output id="aim-reading">0°</output><button id="aim-right" aria-label="Aim right"><svg><use href="#i-right"/></svg></button></div></div>
-      <div class="meter-block"><div class="meter-head"><span class="card-num">CLUB FACE</span><b id="face-reading">Square</b></div><div class="face-meter"><i></i></div><small>Wheel to trim</small></div>
+      <div class="meter-block"><div class="meter-head"><span class="card-num">CLUB FACE</span><b id="face-reading">Square</b></div><div class="face-meter"><i></i></div><small>Q / E to trim</small></div>
       <div class="meter-block impact-block"><div class="meter-head"><span class="card-num">IMPACT</span><b id="speed-reading">0.0 m/s</b></div><div class="power-meter"><i></i></div><small id="spin-reading">Ready to swing</small></div>
     </section>
   </main>

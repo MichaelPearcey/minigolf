@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newRound,strike,step,RADIUS,STEP} from '../js/course.js';
 import {moverPose,deckRings,channelAt} from '../js/hazards.js';
-import {surfaceAt,generateCourse} from '../js/layouts.js';
+import {surfaceAt,generateExpeditionCourse as generateCourse} from '../js/layouts.js';
 
 const plain={tee:[0,4],cup:[5,-18],boundary:[[-8,15],[-8,-20],[8,-20],[8,15]],
   ramps:[],terrain:[],obstacles:[],movers:[],devices:[]};

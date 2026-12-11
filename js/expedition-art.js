@@ -1,5 +1,5 @@
 import * as T from '../vendor/three.module.js';
-import {surfaceAt} from './layouts.js?v=5';
+import {surfaceAt} from './layouts.js?v=6';
 
 const TAU=Math.PI*2;
 const ink='#183842', petrol='#216166', brass='#eba951', ivory='#fff1c7';

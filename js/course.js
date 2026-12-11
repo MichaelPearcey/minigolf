@@ -1,5 +1,6 @@
-import {HOLE_COUNT, surfaceAt} from './layouts.js?v=5';
-import {moverPose,tubeContact,poolContact,POOL_DEPTH,channelAt} from './hazards.js?v=5';
+import {HOLE_COUNT, surfaceAt} from './layouts.js?v=6';
+import {moverPose,tubeContact,poolContact,POOL_DEPTH,channelAt} from './hazards.js?v=6';
+import {cupHeight,platformFootprint,platformSurface,playableSurface,ringContact} from './platforms.js?v=6';
 
 export const RADIUS = 0.15;
 export const CUP_RADIUS = 0.36;
@@ -16,7 +17,7 @@ const RAIL_HEIGHT = 0.21;
 
 function teeBall(h, player, count) {
   const x = h.tee[0] + (count === 2 ? (player === 0 ? -.23 : .23) : 0);
-  const z = h.tee[1], y = surfaceAt(h,x,z).height + RADIUS;
+  const z = h.tee[1], y = playableSurface(h,x,z).height + RADIUS;
   return {x,y,z, vx:0,vy:0,vz:0, spin:0, phase:'ready', strokes:0, done:false,
     sunk:false, last:null, lie:[x,y,z], elapsed:0, stillTime:0, grounded:true, recovered:false};
 }
@@ -43,7 +44,7 @@ export function strike(s, player, shot, h) {
       !['aim','face','path','speed'].every(k=>Number.isFinite(shot[k]))) return false;
   const face = clamp(shot.face,-.78,.78), path = clamp(shot.path,-.95,.95);
   const speed = clamp(shot.speed,.35,9.5), angle = shot.aim + .76*face + .24*path;
-  const x = Math.sin(angle), z = -Math.cos(angle), ground = surfaceAt(h,b.x,b.z);
+  const x = Math.sin(angle), z = -Math.cos(angle), ground = playableSurface(h,b.x,b.z);
   const normal=b.support;
   const y = normal ? -(normal[0]*x+normal[2]*z)/normal[1] : ground.dx*x + ground.dz*z;
   const scale = speed / Math.hypot(1,y);
@@ -51,7 +52,7 @@ export function strike(s, player, shot, h) {
   b.vx=x*scale; b.vy=y*scale; b.vz=z*scale;
   b.spin=clamp((face-path)*speed*1.9,-10,10);
   b.last={aim:shot.aim,speed,face,path,spin:b.spin};
-  b.phase='moving'; b.strokes++; b.elapsed=b.stillTime=0; b.recovered=false;
+  b.phase='moving'; b.strokes++; b.elapsed=b.stillTime=0; b.recovered=false;b.enteredCup=false;
   s.serial++;
   return true;
 }
@@ -93,23 +94,11 @@ function closestOnSegment(x,z,a,c) {
   return [a[0]+dx*t,a[1]+dz*t];
 }
 
-function boundaryAt(b, ring) {
-  let inside=false, best=Infinity, qx=0, qz=0;
-  for (let i=0,j=ring.length-1;i<ring.length;j=i++) {
-    const a=ring[j], c=ring[i], dx=c[0]-a[0], dz=c[1]-a[1];
-    if ((a[1]>b.z)!==(c[1]>b.z) && b.x < a[0]+(b.z-a[1])*dx/dz) inside=!inside;
-    const t=clamp(((b.x-a[0])*dx+(b.z-a[1])*dz)/(dx*dx+dz*dz || 1),0,1);
-    const x=a[0]+t*dx, z=a[1]+t*dz, d2=(x-b.x)**2+(z-b.z)**2;
-    if (d2<best) {best=d2; qx=x; qz=z;}
-  }
-  return {inside,qx,qz,dist:Math.sqrt(best)};
-}
-
 // Finite-height rails and bumpers have side, top and top-edge contacts.
 // A sufficiently high airborne ball can clear them.
-function prism(b, horizontal, nx, nz, top, surface) {
+function prism(b, horizontal, nx, nz, top, surface, platformFloor=null) {
   const normalY=1/Math.hypot(1,surface.dx,surface.dz);
-  if (horizontal>RADIUS || b.y>top+RADIUS/normalY || b.y<top-1.1) return 0;
+  if (horizontal>RADIUS || b.y>top+RADIUS/normalY || b.y<(platformFloor??top-1.1)) return 0;
   const y=(b.y-top)*normalY, side=Math.max(0,horizontal), up=Math.max(0,y);
   const exterior=Math.hypot(side,up);
   let ny, gap;
@@ -117,12 +106,15 @@ function prism(b, horizontal, nx, nz, top, surface) {
     nx=nx*side-surface.dx*normalY*up; nz=nz*side-surface.dz*normalY*up; ny=normalY*up;
     const norm=Math.hypot(nx,ny,nz)||1;
     nx/=norm;nz/=norm;ny/=norm;gap=exterior;
-  } else if (y>horizontal) {
+  } else if (y>horizontal && (platformFloor===null || y>=-RADIUS)) {
     nx=-surface.dx*normalY;nz=-surface.dz*normalY;ny=normalY;gap=y;
   } else {ny=0; gap=horizontal;}
   const approach=b.vx*nx+b.vy*ny+b.vz*nz;
   if (!contact(b,nx,ny,nz,RADIUS-gap,ny>.65?.23:.74)) return 0;
-  if (ny>.72) b.grounded=true;
+  if (ny>.72 && (platformFloor===null || b.vx*nx+b.vy*ny+b.vz*nz<.12)) {
+    b.grounded=true;
+    if(platformFloor!==null)b.support=[nx,ny,nz];
+  }
   if (approach<-.12 && ny<.65) {
     const tangent=(-nz*b.vx+nx*b.vz);
     const change=(b.spin*.03-tangent*.07);
@@ -137,6 +129,21 @@ function groundContact(b, ground) {
   const hit=contact(b,-ground.dx*n,n,-ground.dz*n,
     RADIUS-(b.y-ground.height)*n,.22);
   if (hit && (b.vy-b.vx*ground.dx-b.vz*ground.dz)*n<.12) b.grounded=true;
+}
+
+function platformContacts(b,h,cupOpen,cupTop) {
+  let sound=0;
+  for(const p of h.platforms||[]){
+    const edge=platformFootprint(p,b.x,b.z,RADIUS);
+    if(!edge)continue;
+    // The cylinder bored into the cup deck can extend into lower supporting
+    // decks. Treat it as an opening only after the ball enters the mouth.
+    if(cupOpen && p.top<=cupTop+1e-6 && platformFootprint(p,...h.cup))continue;
+    const x=edge.inside?b.x:edge.qx,z=edge.inside?b.z:edge.qz;
+    const top=platformSurface(p,h,x,z), floor=surfaceAt(h,x,z).height-RADIUS;
+    sound|=prism(b,edge.inside?-edge.dist:edge.dist,edge.nx,edge.nz,top.height,top,floor);
+  }
+  return sound;
 }
 
 function sweptPaddle(b,m,pose,h){
@@ -203,7 +210,7 @@ function devices(b,h,time,dt){
 
 function moveBall(s, player, h, dt, poses) {
   const b=s.balls[player];
-  const wasGrounded=b.grounded;
+  const wasGrounded=b.grounded, previousY=b.y;
   b.grounded=false; b.support=null; b.elapsed+=dt;
   if (wasGrounded) {
     const speed=Math.hypot(b.vx,b.vy,b.vz);
@@ -214,17 +221,20 @@ function moveBall(s, player, h, dt, poses) {
   }
   b.vy-=GRAVITY*dt;
   b.x+=b.vx*dt; b.y+=b.vy*dt; b.z+=b.vz*dt;
-  const edge=boundaryAt(b,h.boundary);
+  const edge=ringContact(h.boundary,b.x,b.z);
   const cx=b.x-h.cup[0], cz=b.z-h.cup[1], radial=Math.hypot(cx,cz);
   const outer=CUP_RADIUS+LIP_RADIUS;
-  const atCup=radial<outer;
+  const atCup=radial<outer, top=atCup?cupHeight(h):0;
   const pool=poolContact(h,b.x,b.z);
   const channel=channelAt(h,b.z);
+  // Reaching the cup's horizontal coordinates below an elevated deck cannot
+  // score. Once a ball passes through its mouth, keep the bore open to the floor.
+  const cupOpen=atCup && !channel && (b.enteredCup || previousY>=top-LIP_RADIUS);
+  b.enteredCup=!!cupOpen;
   let sound=0;
   if(channel){
     if(edge.inside)sound|=channelContact(b,h,channel);
-  }else if (atCup) {
-    const top=surfaceAt(h,h.cup[0],h.cup[1]).height;
+  }else if (cupOpen) {
     const y=b.y-top, ux=radial?cx/radial:1, uz=radial?cz/radial:0;
     if (y>-LIP_RADIUS) {
       // Quarter-torus joining horizontal turf to the vertical inner wall.
@@ -246,12 +256,14 @@ function moveBall(s, player, h, dt, poses) {
     }
   } else if (edge.inside) groundContact(b,surfaceAt(h,b.x,b.z));
 
+  sound|=platformContacts(b,h,cupOpen,top);
+
   if (!channel && edge.dist < RADIUS+RAIL_WIDTH) {
     const signed=edge.inside?edge.dist:-edge.dist;
     const inner=signed>=-RAIL_WIDTH/2;
-    const normal=(edge.inside?1:-1)*(inner?1:-1)/(edge.dist||1e-9);
     const g=surfaceAt(h,edge.qx,edge.qz);
-    sound|=prism(b,inner?signed:-RAIL_WIDTH-signed,(b.x-edge.qx)*normal,(b.z-edge.qz)*normal,g.height+RAIL_HEIGHT,g);
+    const side=inner?-1:1;
+    sound|=prism(b,inner?signed:-RAIL_WIDTH-signed,edge.nx*side,edge.nz*side,g.height+RAIL_HEIGHT,g);
   }
   for (const o of h.obstacles) {
     const [x,z]=closestOnSegment(b.x,b.z,o.a,o.b), dx=b.x-x, dz=b.z-z, d=Math.hypot(dx,dz);
@@ -281,7 +293,7 @@ function moveBall(s, player, h, dt, poses) {
     b.recovered=splashed?'water':true; b.grounded=true; b.support=null; finish(s,player,false);
     return sound|SOUNDS.recovery;
   }
-  if (!channel && !atCup && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.038) {
+  if (!channel && !cupOpen && b.grounded && Math.hypot(b.vx,b.vy,b.vz)<.038) {
     // Allow a ball climbing a steep bank to roll back. A ball pinned against
     // a downhill obstacle instead stays slow across many consecutive steps.
     const ground=surfaceAt(h,b.x,b.z);

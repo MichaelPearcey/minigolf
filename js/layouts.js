@@ -198,6 +198,7 @@ export function surfaceAt(h,x,z) {
     dz+=slope*(u*p.sin/p.rx+v*p.cos/p.rz);
   }
   for(const r of h.ramps ?? []) {
+    if(r.base>0)continue;
     const rise=rampSurface(r,x,z);
     height+=rise.height; dx+=rise.dx; dz+=rise.dz;
   }
@@ -593,7 +594,7 @@ function placeEncounter(kind,h,index,random,occupied,edges,compact=false) {
   return false;
 }
 
-export function generateCourse(seed) {
+export function generateExpeditionCourse(seed) {
   const random=seeded((seed^0x7e352ac9)>>>0);
   const opening=generateClassicCourse(seed,1)[0];
   const course=[{...opening,theme:'harbor',ramps:[],crossings:[],tubes:[],movers:[],devices:[]}];
@@ -646,4 +647,219 @@ export function generateCourse(seed) {
     course.push(h);
   }
   return course;
+}
+
+// A round draws dimensions and handedness for named hole designs. Each
+// encounter owns its lane, its obstacles and the approach to the next shot.
+const DESIGNS = [
+  ['Pilot Cut','harbor',['gate'],'green','Play around the end of the breakwater.'],
+  ['Lantern Lookout','harbor',[],'loft','Climb the timber ramp to the lighthouse green.'],
+  ['Twin Moorings','harbor',['split'],'green','Choose a side of the long mooring island.'],
+  ['Serpent Arcade','ruins',['slalom'],'green','Thread the two alternating stone gates.'],
+  ['Signal Bridge','harbor',['swing'],'loft','Pass the swinging bridge arm, then climb to the flag.'],
+  ['Moonwell Passage','ruins',['portal'],'green','Take the archway shortcut or play through the gate.'],
+  ['Cinder Narrows','volcano',['channel'],'green','Carry the channel from the marked approach.'],
+  ['Echo Gallery','ruins',['tube'],'twins','Choose the covered passage and one of two green ramps.'],
+  ['Beacon Relay','harbor',['gate'],'relay','Land on the first pier, then line up the upper green.'],
+  ['Copper Foundry','volcano',['slide','gate'],'vent','Use the ramp or the steam vent to reach the flag.'],
+  ['Kings Causeway','ruins',['gate','channel'],'loft','Round the gate and cross the cut before the final ascent.'],
+  ['Fireglass Flume','volcano',['belt','slalom'],'green','Take the powered lane before the switchbacks.'],
+  ['Cloud Temple','ruins',['orbit'],'relay','Clear the orbiting guard and climb two temple courts.'],
+  ['Tideglass Locks','harbor',['slalom','split'],'twins','Choose your line through the locks and up either ramp.'],
+  ['Crater Crown','volcano',['tube','channel'],'vent','Cross the rift and reach the crater green.'],
+  ['Rainmaker Steps','ruins',['portal','swing'],'relay','Find the temple shortcut and transfer between raised courts.'],
+  ['Summit Signal','volcano',['split','channel'],'relay','Cross the lava cut and climb both summit terraces.']
+];
+const MODULE_LENGTH={gate:10,slalom:15,split:12,tube:15,swing:12,slide:12,orbit:13,belt:13,portal:14,channel:19};
+
+function nodeAt(p,kind,extra={}) {return {x:p[0],z:p[1],kind,...extra};}
+function roundedPad(x,front,back,width,corner) {
+  const left=x-width/2,right=x+width/2,ring=[];
+  // Positive signed area in world x/z, matching the turf outline.
+  for(const [cx,cz,start] of [[left+corner,back+corner,Math.PI],[right-corner,back+corner,1.5*Math.PI],
+    [right-corner,front-corner,0],[left+corner,front-corner,.5*Math.PI]]) {
+    for(let j=0;j<=6;j++) {
+      const a=start+j*Math.PI/12;
+      ring.push([cx+corner*Math.cos(a),cz+corner*Math.sin(a)]);
+    }
+  }
+  return ring;
+}
+function barrier(h,a,b,r=.32,kind='stone',role='gate') {
+  const height={stone:.57,drum:.66,bollard:.84,totem:1.13}[kind];
+  h.obstacles.push({a,b,r,kind,role,height});
+}
+function endPost(h,p) {
+  const kind={harbor:'bollard',ruins:'totem',volcano:'drum'}[h.theme];
+  barrier(h,p,p,kind==='drum'?.51:.43,kind,'bank post');
+}
+function outerBank(h,m,random) {
+  // A shaped shoulder feeds a stray ball back toward the playable lane. On
+  // gates it sits in the closed pocket; on forks it borders the outside rail.
+  const x=m.x-m.side*m.w*.91, z=m.z-m.length*(m.kind==='channel'?.23:.48);
+  h.terrain.push({x,z,rx:between(random,1.28,1.85),rz:between(random,2.3,3.25),
+    cos:1,sin:0,rise:between(random,.46,.97)});
+}
+function forkLane(h,m,random) {
+  const {x,z,length,w,side,kind}=m;
+  const mid=z-length*.5, near=mid+length*.22, far=mid-length*.22;
+  barrier(h,[x,near],[x,far],between(random,.62,.87),'stone','divider');
+  endPost(h,[x,near+.21]);endPost(h,[x,far-.21]);
+  const dx=side*w*.52, dry=[[x-dx,near+.65],[x-dx,far-.65]];
+  const quick=[[x+dx,near+.65],[x+dx,far-.65]];
+  if(kind==='belt')h.devices.push({kind:'belt',x:x+dx,z:mid,angle:0,width:1.45,length:near-far,r:.725});
+  if(kind==='tube') {
+    const radius=.64,points=[];
+    for(let i=0;i<=32;i++) {
+      const t=i/32;
+      points.push([x+dx+side*.65*Math.sin(Math.PI*t)**2,m.level+radius,near+.38-(near-far+.76)*t]);
+    }
+    h.tubes.push({radius,points});
+  }
+  return [dry.map(p=>nodeAt(p,'gate')),quick.map(p=>nodeAt(p,'gate'))];
+}
+function wallGate(h,m,fraction,side) {
+  const z=m.z-m.length*fraction,x=m.x;
+  const clearance=Math.min(2.2,m.w*.46), lane=x+side*(m.w-clearance*.5);
+  const tip=[x+side*(m.w-clearance),z-.16];
+  barrier(h,[x-side*(m.w-.28),z+.16],tip);
+  endPost(h,tip);
+  return [nodeAt([lane,z+1.0],'gate'),nodeAt([lane,z-1.0],'gate')];
+}
+function timedGate(h,m,random) {
+  const reach=1.1, gap=m.w*.52, z=m.z-m.length*.5;
+  // A central divider creates a wide permanent passage opposite the guarded
+  // lane. The swept arm is centred in the shorter lane's throat.
+  barrier(h,[m.x,z+.98],[m.x,z-.98],.61,'stone','divider');
+  endPost(h,[m.x,z+1.20]);endPost(h,[m.x,z-1.20]);
+  const mover={mode:m.kind,x:m.x+m.side*gap,z,angle:0,half:reach,r:.19,height:.57,
+    amplitude:m.kind==='swing'?1.12:m.kind==='orbit'?.72:1.04,rate:between(random,.72,1.06),phase:between(random,0,Math.PI*2)};
+  h.movers.push(mover);
+  const branch=(offset)=>[nodeAt([m.x+offset,z+2],'gate'),nodeAt([m.x+offset,z-2],'gate')];
+  return [branch(-m.side*gap),branch(m.side*gap)];
+}
+function waterTransfer(h,m,random) {
+  const r={x:m.x+m.side*m.w*.26,z:m.z-3.1,angle:0,length:between(random,4.55,4.95),width:3.35,rise:0};
+  const rise=between(random,.65,.90), nearZ=r.z-rampLip(r), farZ=nearZ-between(random,1.24,1.65);
+  r.rise=rise+.40;
+  r.staging=[r.x,r.z+1.45];r.landing=[r.x,farZ-2.9];
+  const rampIndex=h.ramps.length;
+  h.ramps.push(r);
+  h.crossings.push({nearZ,farZ,rise,rampIndex,staging:r.staging,landing:r.landing});
+  return [[nodeAt(r.staging,'staging',{rampIndex}),nodeAt(r.landing,'landing',{rampIndex})]];
+}
+function buildModule(h,m,random) {
+  if(m.kind==='channel')return waterTransfer(h,m,random);
+  if(['split','tube','belt'].includes(m.kind))return forkLane(h,m,random);
+  if(['slide','orbit','swing'].includes(m.kind))return timedGate(h,m,random);
+  if(m.kind==='slalom')return [[...wallGate(h,m,.30,m.side),...wallGate(h,m,.70,-m.side)]];
+  const dry=wallGate(h,m,.5,m.side);
+  if(m.kind!=='portal')return [dry];
+  const x=m.x-m.side*m.w*.50, a=[x,m.z-m.length*.21],b=[x,m.z-m.length*.80];
+  for(const [px,pz] of [a,b])h.devices.push({kind:'portal',pair:0,x:px,z:pz,angle:0,r:.85});
+  return [dry,[nodeAt(a,'portal'),nodeAt(b,'portal')]];
+}
+
+function padTransfer(h,x,footZ,source,level,depth,width,angle,random) {
+  const rise=between(random,.76,1.07), top=level+rise;
+  const r={x,z:footZ,angle,length:between(random,3.88,4.45),width:between(random,2.72,3.2),
+    rise:rise+between(random,.19,.30),platformIndex:h.platforms.length};
+  const sn=Math.sin(angle),cs=Math.cos(angle),lip=rampLip(r);
+  if(source){r.base=source.p.top;r.sourcePlatform=source.r.platformIndex;r.z=source.back+r.length*cs+.24;}
+  const gap=source?between(random,1.16,1.40):between(random,.62,.88);
+  const front=r.z-(lip+gap)*cs;
+  const landing=[r.x+(lip+2.6)*sn,front-2.2], cx=landing[0];
+  r.staging=[r.x-1.35*sn,r.z+1.35*cs];r.landing=landing;
+  const p={ring:roundedPad(cx,front,front-depth,width,.67),top,role:'landing',landing,angle};
+  const rampIndex=h.ramps.length;
+  h.ramps.push(r);h.platforms.push(p);
+  return {p,r,rampIndex,cx,front,back:front-depth,width};
+}
+function finishDeck(h,section,random) {
+  const {x,z,w,side,kind,level}=section;
+  if(kind==='green') {
+    h.cup=[x+side*between(random,.42,1.04),z-section.length+1.55];
+    return [];
+  }
+  const twin=kind==='twins', relay=kind==='relay';
+  const angle=side*between(random,.07,.15), footX=x+(twin?-side*2.10:side*.48);
+  const first=padTransfer(h,footX,z-3,null,level,relay?12.45:10.4,twin?10.4:relay?10.1:8.1,angle,random);
+  const nodes=t=>[nodeAt(t.r.staging,'staging',{rampIndex:t.rampIndex}),nodeAt(t.r.landing,'landing',{rampIndex:t.rampIndex})];
+  const primary=nodes(first), paths=[primary];
+  let pin=first;
+  if(relay) {
+    // The complete second ramp sits on the first court. Its lip looks over
+    // the court's back edge, with flat turf behind the foot to set up again.
+    const second=padTransfer(h,first.cx-side*2.04,0,first,first.p.top,9.9,8.2,-side*between(random,.045,.095),random);
+    primary.push(...nodes(second));pin=second;
+  } else if(twin) {
+    const r={...first.r,x:first.cx+side*4.35,angle:-angle,width:2.48};
+    const sn=Math.sin(r.angle),cs=Math.cos(r.angle);
+    r.staging=[r.x-1.35*sn,r.z+1.35*cs];
+    r.landing=[r.x+(r.z-first.front+2.15)*sn,first.front-2.15];
+    const rampIndex=h.ramps.length;h.ramps.push(r);paths.push(nodes({r,rampIndex}));
+  } else if(kind==='vent') {
+    const d={kind:'geyser',x:first.cx-side*2.80,z:first.front+1.46,angle:0,r:.78};
+    h.devices.push(d);
+    paths.push([nodeAt([d.x,d.z+1.45],'staging'),nodeAt([d.x,d.z],'geyser'),nodeAt([d.x,first.front-2.1],'landing')]);
+  }
+  pin.p.role='cup';h.cupHeight=pin.p.top;
+  h.cup=[pin.cx+side*between(random,.72,1.38),pin.back+2.15];
+  return paths;
+}
+
+function modularHole(design,random) {
+  const [name,theme,encounters,finish,description]=design;
+  const handed=random()<.5?-1:1, start=between(random,-.8,.8);
+  let z=0,x=start,w=3.2;
+  const stations=[[z,x,w]],sections=[];
+  for(const [i,kind] of [...encounters,finish].entries()) {
+    // Longitudinal transitions join the authored rooms into a single bent coast.
+    const side=(i%2?-handed:handed), isFinish=i===encounters.length;
+    const nextX=x+side*between(random,i===0?.5:1.8,i===0?2:5.2);
+    z-=i===0?2.8:between(random,4.4,5.8);
+    x=nextX;
+    w=isFinish?(kind==='green'?4.15:kind==='relay'?9.4:kind==='twins'?9.2:7.8):between(random,4.4,5.35);
+    stations.push([z,x,w]);
+    const length=isFinish?({green:6.4,loft:21.5,twins:21.5,vent:21.5,relay:34.2})[kind]
+      :MODULE_LENGTH[kind]*between(random,.94,1.08);
+    sections.push({kind,x,z,w,length,side});
+    z-=length;stations.push([z,x,w]);
+  }
+  const length=-z,half=length/2;
+  const cross=worldZ=>{
+    const q=cap(worldZ-half,-length,0);
+    let i=0;
+    while(i<stations.length-2 && q<stations[i+1][0])i++;
+    const [z0,x0,w0]=stations[i],[z1,x1,w1]=stations[i+1];
+    const t=smooth((q-z0)/(z1-z0));
+    return [x0+(x1-x0)*t,w0+(w1-w0)*t];
+  };
+  const h={name,theme,description,par:0,tee:[start,half-.24],cup:[],boundary:expeditionBoundary(length,cross,[]),
+    obstacles:[],ramps:[],tubes:[],movers:[],devices:[],terrain:[],crossings:[],platforms:[],route:[],routes:[]};
+  const legs=[];
+  for(const [i,section] of sections.entries()) {
+    section.z+=half;
+    section.level=h.crossings.reduce((total,c)=>total+c.rise,0);
+    if(i<encounters.length || !encounters.length)outerBank(h,section,random);
+    const branches=i===encounters.length?finishDeck(h,section,random):buildModule(h,section,random);
+    if(branches.length)legs.push(branches);
+    if(i<encounters.length)legs.push([[nodeAt([section.x,section.z-section.length+.2],'turn')]]);
+  }
+  function line(change=-1,branch=0) {
+    return [nodeAt(h.tee,'tee'),...legs.flatMap((choices,i)=>choices[i===change?branch:0]),nodeAt(h.cup,'cup')];
+  }
+  h.route=line();h.routes=[h.route];
+  legs.forEach((choices,i)=>{for(let j=1;j<choices.length;j++)h.routes.push(line(i,j));});
+  h.par=Math.min(8,Math.max(3,Math.round(length/17)+1+h.platforms.length+h.crossings.length));
+  return h;
+}
+
+export function generateCourse(seed) {
+  const random=seeded((seed^0xac3e682d)>>>0),opening=generateClassicCourse(seed,1)[0];
+  const route=[nodeAt(opening.tee,'tee'),nodeAt(opening.cup,'cup')];
+  const first={...opening,theme:'harbor',platforms:[],ramps:[],crossings:[],tubes:[],movers:[],devices:[],route,routes:[route]};
+  const order=[...DESIGNS.slice(0,2),...shuffled(DESIGNS.slice(2,7),random),
+    ...shuffled(DESIGNS.slice(7,11),random),...shuffled(DESIGNS.slice(11,16),random),DESIGNS.at(-1)];
+  return [first,...order.map(design=>modularHole(design,random))];
 }

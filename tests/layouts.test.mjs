@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateClassicCourse,generateAdventureCourse,generateCourse,
+import {generateClassicCourse,generateAdventureCourse,generateExpeditionCourse,
   HOLE_COUNT,rampLip,rampSurface,surfaceAt} from '../js/layouts.js';
 import {newRound,RADIUS,STEP,step,strike} from '../js/course.js';
 import {deckRings,channelAt} from '../js/hazards.js';
@@ -242,11 +242,11 @@ test('a struck ball climbs generated ramps and clears their landing line in flig
 });
 
 test('expedition rounds have a progressive seeded itinerary with every stunt in each nine',()=>{
-  const first=generateCourse(42), different=generateCourse(43);
-  assert.deepEqual(first,generateCourse(42));
+  const first=generateExpeditionCourse(42), different=generateExpeditionCourse(43);
+  assert.deepEqual(first,generateExpeditionCourse(42));
   first.forEach((h,i)=>assert.notDeepEqual(h.boundary,different[i].boundary));
   for(let i=0;i<96;i++) {
-    const seed=Math.imul(i,0x85ac312d)>>>0, course=generateCourse(seed), opening=course[0];
+    const seed=Math.imul(i,0x85ac312d)>>>0, course=generateExpeditionCourse(seed), opening=course[0];
     assert.equal(course.length,18);
     assert.equal(new Set(course.map(h=>h.name)).size,18);
     assert.deepEqual(opening.boundary,generateClassicCourse(seed,1)[0].boundary);
@@ -285,7 +285,7 @@ test('expedition rounds have a progressive seeded itinerary with every stunt in 
 });
 
 test('each terrace has an independent ground route from its landing to the next stage or cup',()=>{
-  for(let i=0;i<20;i++)for(const h of generateCourse(Math.imul(i,0x75c31b19)>>>0)) {
+  for(let i=0;i<20;i++)for(const h of generateExpeditionCourse(Math.imul(i,0x75c31b19)>>>0)) {
     const rings=deckRings(h);
     assert.equal(rings.length,h.crossings.length+1);
     const dry={...h,ramps:h.ramps.filter((r,j)=>!h.crossings.some(c=>c.rampIndex===j))};
@@ -334,7 +334,7 @@ function tryCrossing(h,c,point,aim,speed) {
 }
 
 test('physical shots land on every raised deck over a power window, and short putts fail',()=>{
-  for(let i=0;i<16;i++)for(const h of generateCourse(i*927731))for(const c of h.crossings) {
+  for(let i=0;i<16;i++)for(const h of generateExpeditionCourse(i*927731))for(const c of h.crossings) {
     for(const [speed,aim,offset] of [[8.65,.022,.15],[9.30,-.027,-.2]]) {
       const point=[c.staging[0]+offset,c.staging[1]], result=tryCrossing(h,c,point,aim,speed);
       assert.ok(result.landed && result.airborne,`${i} ${h.name} with ${speed} m/s`);

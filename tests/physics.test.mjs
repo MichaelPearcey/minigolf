@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newRound,nextHole,strike,acceptGuestShot,step,STEP,RADIUS,CUP_DEPTH,STROKE_LIMIT} from '../js/course.js';
 import {generateCourse,surfaceAt,HOLE_COUNT} from '../js/layouts.js';
+import {cupHeight} from '../js/platforms.js';
 import {moverPose,tubeContact,jumpGapAt,TUBE_WALL} from '../js/hazards.js';
 
 const flat={tee:[0,1.25],cup:[0,0],boundary:[[-5,-10],[5,-10],[5,10],[-5,10]],obstacles:[],terrain:[]};
@@ -73,7 +74,7 @@ test('one finished ball waits, both finish all 18 holes, and the stroke cap is p
   for(let i=0;i<HOLE_COUNT;i++){
     const h=course[i];assert.equal(s.hole,i);
     for(const [player,b] of s.balls.entries()){
-      b.x=h.cup[0];b.z=h.cup[1]+.7;b.y=RADIUS;
+      b.x=h.cup[0];b.z=h.cup[1]+.7;b.y=cupHeight(h)+RADIUS;
       if(i===7 && player===1){
         b.strokes=STROKE_LIMIT-1;strike(s,player,shot(.4,Math.PI),h);
       }else strike(s,player,shot(1.3),h);

@@ -1,6 +1,7 @@
 import * as T from '../vendor/three.module.js';
-import {rampLip,surfaceAt} from './layouts.js?v=5';
-import {moverPose,TUBE_WALL} from './hazards.js?v=5';
+import {rampLip,surfaceAt} from './layouts.js?v=6';
+import {playableSurface} from './platforms.js?v=6';
+import {moverPose,TUBE_WALL} from './hazards.js?v=6';
 
 const TAU=Math.PI*2, UP=new T.Vector3(0,1,0);
 const colors=Object.fromEntries(Object.entries({
@@ -33,11 +34,11 @@ function addMesh(group,b,settings={}){
 }
 
 // Each pair of points is a cross-section of one thin painted marking.
-function turfStrip(b,hole,sections,color,lift=.009){
+function turfStrip(b,hole,sections,color,lift=.009,sample=surfaceAt){
   let last;
   for(const pair of sections){
     const section=pair.map(([x,z])=>{
-      const {height,dx,dz}=surfaceAt(hole,x,z),length=Math.hypot(dx,1,dz);
+      const {height,dx,dz}=sample(hole,x,z),length=Math.hypot(dx,1,dz);
       return vertex(b,x,height+lift,z,-dx/length,1/length,-dz/length,color);
     });
     if(last){
@@ -50,6 +51,7 @@ function turfStrip(b,hole,sections,color,lift=.009){
 }
 function rampPaint(b,hole,ramp){
   const {x,z,angle,width,length}=ramp,s=Math.sin(angle),c=Math.cos(angle);
+  const sample=ramp.base>0?playableSurface:surfaceAt;
   const coords=(across,along)=>[x+c*across+s*along,z+s*across-c*along];
   const edge=width*.5-Math.min(.36,width*.18)-.02;
   const lip=rampLip(ramp),rows=Math.ceil(lip/.06);
@@ -60,7 +62,7 @@ function rampPaint(b,hole,ramp){
       const along=.055+(lip-.08)*j/rows;
       return [coords(left,along),coords(right,along)];
     });
-    turfStrip(b,hole,stations,i%2?colors.deck:colors.deckStripe,.006);
+    turfStrip(b,hole,stations,i%2?colors.deck:colors.deckStripe,.006,sample);
   }
   function stripe(a0,t0,a1,t1,thickness,color){
     const da=a1-a0,dt=t1-t0,dist=Math.hypot(da,dt);
@@ -70,7 +72,7 @@ function rampPaint(b,hole,ramp){
       const a=a0+da*i/n,t=t0+dt*i/n;
       return [coords(a-dw,t-dl),coords(a+dw,t+dl)];
     });
-    turfStrip(b,hole,pairs,color,.015);
+    turfStrip(b,hole,pairs,color,.015,sample);
   }
   for(const side of [-1,1]){
     const rail=side*edge;
@@ -87,7 +89,7 @@ function rampPaint(b,hole,ramp){
       const a=width*.24*i/12,t=length*at+.19*(1-Math.abs(i)/12);
       sections.push([coords(a,t-.035),coords(a,t+.035)]);
     }
-    turfStrip(b,hole,sections,colors.ivory,.015);
+    turfStrip(b,hole,sections,colors.ivory,.015,sample);
   }
   stripe(-edge+.08,lip-.07,edge-.08,lip-.07,.038,colors.orange);
 }
